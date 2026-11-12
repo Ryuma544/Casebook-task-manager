@@ -37,23 +37,25 @@ let settingsView
 let classSchedule
 let screen = 'list'
 
-const THEME_ORDER = ['system', 'light', 'dark']
+function isDarkTheme(theme) {
+  return theme === 'dark' ||
+    (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+}
 
 function applyTheme() {
   const theme = store.getSettings().theme
   document.documentElement.dataset.theme = theme
   try { localStorage.setItem('task-reminder-theme', theme) } catch (error) { /* blocked */ }
 
-  const isDark = theme === 'dark' ||
-    (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#0b0b0d' : '#fafafa')
+  const isDark = isDarkTheme(theme)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#070708' : '#f2ece1')
 
   const button = $('#themeBtn')
-  const icons = { system: 'monitor', light: 'sun', dark: 'moon' }
-  const name = theme.charAt(0).toUpperCase() + theme.slice(1)
-  button.innerHTML = icon(icons[theme], 16)
-  button.dataset.tip = 'Theme: ' + name
-  button.setAttribute('aria-label', 'Theme: ' + name + '. Change theme')
+  if (button) {
+    button.setAttribute('aria-checked', String(isDark))
+    button.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme')
+    button.dataset.tip = isDark ? 'Switch to light' : 'Switch to dark'
+  }
 }
 
 function updateSoundButton() {
@@ -117,10 +119,9 @@ function updateBackupNudge() {
   banner.hidden = !(needsBackup && !dismissedRecently)
 }
 
-function showScreen(next) {
+function showScreen(next, options = {}) {
   if (next === 'tasks') next = store.getSettings().view === 'calendar' ? 'calendar' : 'list'
-  if (next !== 'list' && next !== 'calendar') screen = next
-  else screen = next
+  screen = next
 
   const views = {
     list: $('#view-list'),
@@ -128,8 +129,14 @@ function showScreen(next) {
     timetable: $('#view-timetable'),
     settings: $('#view-settings')
   }
+  // On a wide desktop, keep the task list beside the timetable so the two can
+  // be read together. Narrow screens still show one view at a time.
+  const wide = window.matchMedia('(min-width: 1024px)').matches
+  const split = next === 'timetable' && wide
+  document.querySelector('.app')?.classList.toggle('app--split', split)
+
   Object.entries(views).forEach(([key, el]) => {
-    if (el) el.hidden = key !== next
+    if (el) el.hidden = key !== next && !(split && key === 'list')
   })
 
   $$('.view-tab').forEach((tab) => {
@@ -143,7 +150,8 @@ function showScreen(next) {
   if (next === 'calendar') calendarView.render()
   if (next === 'timetable') timetable.show()
   if (next === 'settings') settingsView.refresh()
-  window.scrollTo(0, 0)
+  if (options.preserveScroll) window.scrollTo(0, options.scrollTop || 0)
+  else window.scrollTo(0, 0)
 }
 
 function focusTask(taskId) {
@@ -211,8 +219,7 @@ async function bindChrome() {
   })
 
   $('#themeBtn').addEventListener('click', () => {
-    const current = store.getSettings().theme
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length]
+    const next = isDarkTheme(store.getSettings().theme) ? 'light' : 'dark'
     store.setSettings({ theme: next })
     announce('Theme: ' + next)
   })
@@ -257,6 +264,16 @@ async function bindChrome() {
 
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
     if (store.getSettings().theme === 'system') applyTheme()
+  })
+
+  // Re-evaluate the desktop split when the window crosses the breakpoint.
+  let resizeTimer = null
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      const scrollTop = window.scrollY
+      showScreen(screen, { preserveScroll: true, scrollTop })
+    }, 140)
   })
 }
 

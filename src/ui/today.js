@@ -5,7 +5,7 @@ import { celebrate } from './fx.js'
 
 const KEY = 'task-reminder-done-days'
 const DAY = 86400000
-const CIRC = 2 * Math.PI * 22
+const CIRC = 2 * Math.PI * 34
 
 export function dayKey(ts) { return String(startOfDay(ts)) }
 

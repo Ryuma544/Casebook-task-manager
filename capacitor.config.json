@@ -4,11 +4,11 @@
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#fafafa"
+    "backgroundColor": "#f2ece1"
   },
   "plugins": {
     "LocalNotifications": {
-      "iconColor": "#4c5bd4"
+      "iconColor": "#b4462b"
     }
   }
 }

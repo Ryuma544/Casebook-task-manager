@@ -3,9 +3,10 @@
 
 import { $, $$, esc, icon, keyedChildren } from './dom.js'
 import { createTaskRow, updateTaskRow, refreshTimeLabels, openRowMenu } from './taskRow.js'
-import { parseTaskInput, describeParsedDate } from '../parser.js'
-import { defaultDue, toLocalInput, fromLocalInput, fmtDue, fmtFull, startOfDay, setTimeOfDay } from '../dates.js'
-import { PRIORITY_RANK } from '../model.js'
+import { parseTaskInput } from '../parser.js'
+import { defaultDue, toLocalInput, fromLocalInput, fmtDue, fmtFull, fmtDayShort, fmtTime, isSameDay, startOfDay, setTimeOfDay } from '../dates.js'
+import { PRIORITY_RANK, PRIORITY_LABELS } from '../model.js'
+import { describeRepeat } from '../recurrence.js'
 import { announce } from './toast.js'
 
 const GROUP_LABELS = { overdue: 'Overdue', today: 'Today', upcoming: 'Upcoming', done: 'Done' }
@@ -203,32 +204,61 @@ export function createListView({ store, actions }) {
 
   function renderPreview() {
     const value = els.input.value
-    if (ignoreParsed || !value.trim()) {
+    const clear = () => {
       els.chip.hidden = true
       els.chip.innerHTML = ''
+      renderDueLabel()
+    }
+    if (ignoreParsed || !value.trim()) {
+      clear()
       return
     }
     const parsed = parseTaskInput(value, { now: Date.now() })
-    const hasAnything = parsed.matched.date || parsed.matched.repeat ||
+    const hasAnything = parsed.matched.date || parsed.matched.time || parsed.matched.repeat ||
       parsed.matched.tags || parsed.matched.priority
     if (!hasAnything) {
-      els.chip.hidden = true
-      els.chip.innerHTML = ''
+      clear()
       return
     }
 
-    const parts = []
-    if (parsed.matched.date || parsed.matched.repeat) parts.push(describeParsedDate(parsed, store.getSettings().hour12))
-    if (parsed.tags.length) parts.push(parsed.tags.map((tag) => '#' + tag).join(' '))
-    if (parsed.priority !== 'none') parts.push('!' + parsed.priority)
+    const hour12 = store.getSettings().hour12
+    const chips = []
+
+    if (parsed.dueAt) {
+      const today = isSameDay(parsed.dueAt, Date.now())
+      chips.push({
+        kind: 'date',
+        icon: 'calendar',
+        text: today ? 'Today' : fmtDayShort(parsed.dueAt)
+      })
+      chips.push({ kind: 'time', icon: 'clock', text: fmtTime(parsed.dueAt, hour12) })
+      els.dueLabel.textContent = fmtDue(parsed.dueAt, Date.now(), hour12)
+      els.dueBtn.title = 'Due ' + fmtFull(parsed.dueAt, hour12)
+    }
+    if (parsed.repeat) {
+      chips.push({ kind: 'repeat', icon: 'repeat', text: describeRepeat(parsed.repeat) })
+    }
+    if (parsed.priority !== 'none') {
+      chips.push({
+        kind: 'priority-' + parsed.priority,
+        icon: 'flag',
+        text: PRIORITY_LABELS[parsed.priority] + ' priority'
+      })
+    }
+    parsed.tags.forEach((tag) => {
+      chips.push({ kind: 'tag', icon: 'tag', text: '#' + tag })
+    })
 
     els.chip.hidden = false
-    els.chip.innerHTML =
-      '<span class="parsed-chip-icon">' + icon('calendar', 13) + '</span>' +
-      '<span class="parsed-chip-text">' + esc(parts.join(' · ')) + '</span>' +
-      '<span class="parsed-chip-hint">ignore</span>'
+    els.chip.innerHTML = chips.map((chip) =>
+      '<span class="parsed-chip parsed-chip--' + chip.kind + '">' +
+        icon(chip.icon, 12) + '<span>' + esc(chip.text) + '</span>' +
+      '</span>'
+    ).join('') +
+      '<span class="parsed-chip parsed-chip--hint">Esc to ignore</span>'
+
     els.chip.title = 'Click or press Escape to ignore the parsed details'
-    els.chip.setAttribute('aria-label', 'Parsed: ' + parts.join(', ') + '. Click to ignore.')
+    els.chip.setAttribute('aria-label', 'Parsed: ' + chips.map((chip) => chip.text).join(', ') + '. Click to ignore.')
   }
 
   function openPopover() {
@@ -338,12 +368,14 @@ export function createListView({ store, actions }) {
       event.preventDefault()
       ignoreParsed = true
       els.chip.hidden = true
+      renderDueLabel()
       announce('Parsed details ignored')
     })
 
     els.chip.addEventListener('click', () => {
       ignoreParsed = true
       els.chip.hidden = true
+      renderDueLabel()
       announce('Parsed details ignored')
       els.input.focus()
     })

@@ -46,6 +46,7 @@ export function createTaskRow(task, ctx = {}) {
     : 'Mark "' + task.title + '" as done'
 
   li.innerHTML =
+    '<span class="task-accent" aria-hidden="true"></span>' +
     '<button type="button" class="task-check" role="checkbox" aria-checked="' + String(task.done) + '" ' +
       'data-act="toggle" aria-label="' + esc(checkLabel) + '">' +
       '<span class="task-check__box">' + icon('check', 12) + '</span>' +
@@ -75,6 +76,7 @@ export function updateTaskRow(li, task, ctx = {}) {
   li.classList.toggle('is-done', done)
   li.classList.toggle('is-priority-high', task.priority === 'high')
   li.classList.toggle('is-priority-med', task.priority === 'med')
+  li.dataset.priority = task.priority || 'none'
   li.dataset.series = task.seriesId || ''
 
   const check = li.querySelector('.task-check')

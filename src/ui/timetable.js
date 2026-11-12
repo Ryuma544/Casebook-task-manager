@@ -52,28 +52,7 @@ export function createTimetableView({ platform, store }) {
       '<div class="pdf">' +
         '<div class="pdf-head">' +
           '<div class="pdf-tabs" role="tablist" aria-label="Timetable PDFs"></div>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-pdf="upload">' + icon('upload', 15) + '<span>Upload PDF</span></button>' +
-        '</div>' +
-        '<div class="pdf-toolbar" role="toolbar" aria-label="PDF controls">' +
-          '<div class="pdf-group">' +
-            '<button type="button" class="icon-btn" data-pdf="prev" aria-label="Previous page">' + icon('chevronLeft', 16) + '</button>' +
-            '<span class="pdf-page" data-pdf="pageLabel">–</span>' +
-            '<button type="button" class="icon-btn" data-pdf="next" aria-label="Next page">' + icon('chevronRight', 16) + '</button>' +
-          '</div>' +
-          '<div class="pdf-group">' +
-            '<button type="button" class="icon-btn" data-pdf="zoomOut" aria-label="Zoom out">' + icon('zoomOut', 16) + '</button>' +
-            '<button type="button" class="btn btn-quiet btn-sm" data-pdf="fit">Fit width</button>' +
-            '<span class="pdf-zoom" data-pdf="zoomLabel">100%</span>' +
-            '<button type="button" class="icon-btn" data-pdf="zoomIn" aria-label="Zoom in">' + icon('zoomIn', 16) + '</button>' +
-          '</div>' +
-          '<div class="pdf-group pdf-group--end">' +
-            '<button type="button" class="icon-btn" data-pdf="fullscreen" aria-label="Fullscreen">' + icon('maximize', 16) + '</button>' +
-            '<button type="button" class="icon-btn" data-pdf="download" aria-label="Download PDF">' + icon('download', 16) + '</button>' +
-            '<button type="button" class="icon-btn" data-pdf="share" aria-label="Share PDF">' + icon('share', 16) + '</button>' +
-            '<button type="button" class="icon-btn" data-pdf="external" aria-label="Open in another app">' + icon('external', 16) + '</button>' +
-            '<button type="button" class="icon-btn" data-pdf="replace" aria-label="Replace PDF">' + icon('repeat', 16) + '</button>' +
-            '<button type="button" class="icon-btn" data-pdf="remove" aria-label="Remove PDF">' + icon('trash', 16) + '</button>' +
-          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-sm pdf-upload" data-pdf="upload">' + icon('upload', 15) + '<span>Upload PDF</span></button>' +
         '</div>' +
         '<div class="pdf-stage" data-drop tabindex="0" aria-label="PDF viewer">' +
           '<canvas class="pdf-canvas"></canvas>' +
@@ -81,6 +60,29 @@ export function createTimetableView({ platform, store }) {
             icon('file', 22) +
             '<p><strong>No timetable yet</strong></p>' +
             '<p class="pdf-empty-hint">Drop a PDF here, or use Upload. Files stay on this device.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="pdf-dock pdf-toolbar" role="toolbar" aria-label="PDF controls">' +
+          '<div class="pdf-group">' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="prev" aria-label="Previous page">' + icon('chevronLeft', 16) + '</button>' +
+            '<span class="pdf-page" data-pdf="pageLabel">–</span>' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="next" aria-label="Next page">' + icon('chevronRight', 16) + '</button>' +
+          '</div>' +
+          '<span class="pdf-divider" aria-hidden="true"></span>' +
+          '<div class="pdf-group">' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="zoomOut" aria-label="Zoom out">' + icon('zoomOut', 16) + '</button>' +
+            '<button type="button" class="pdf-fit" data-pdf="fit" aria-label="Fit width">Fit</button>' +
+            '<span class="pdf-zoom" data-pdf="zoomLabel">100%</span>' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="zoomIn" aria-label="Zoom in">' + icon('zoomIn', 16) + '</button>' +
+          '</div>' +
+          '<span class="pdf-divider" aria-hidden="true"></span>' +
+          '<div class="pdf-group">' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="fullscreen" aria-label="Fullscreen">' + icon('maximize', 16) + '</button>' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="download" aria-label="Download PDF">' + icon('download', 16) + '</button>' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="share" aria-label="Share PDF">' + icon('share', 16) + '</button>' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="external" aria-label="Open in another app">' + icon('external', 16) + '</button>' +
+            '<button type="button" class="pdf-dock-btn" data-pdf="replace" aria-label="Replace PDF">' + icon('repeat', 16) + '</button>' +
+            '<button type="button" class="pdf-dock-btn pdf-dock-btn--danger" data-pdf="remove" aria-label="Remove PDF">' + icon('trash', 16) + '</button>' +
           '</div>' +
         '</div>' +
       '</div>'

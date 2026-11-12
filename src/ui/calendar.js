@@ -29,6 +29,7 @@ export function createCalendarView({ store, actions }) {
   let grid = null
   let titleEl = null
   let detailHead = null
+  let detailCount = null
   let detailList = null
   let detailEmpty = null
   let monthItems = new Map()
@@ -53,8 +54,20 @@ export function createCalendarView({ store, actions }) {
           '</div>' +
         '</div>' +
         '<div class="cal-grid" role="grid" aria-labelledby="calTitle"></div>' +
-        '<section class="cal-detail" aria-label="Selected day">' +
-          '<h3 class="cal-detail-title" id="calDetailTitle"></h3>' +
+        '<div class="cal-legend" aria-hidden="true">' +
+          '<span><i class="cal-dot cal-dot--p-high"></i>High</span>' +
+          '<span><i class="cal-dot cal-dot--p-med"></i>Medium</span>' +
+          '<span><i class="cal-dot cal-dot--p-low"></i>Low</span>' +
+          '<span><i class="cal-dot cal-dot--done"></i>Done</span>' +
+        '</div>' +
+        '<section class="cal-detail cal-agenda" aria-label="Selected day">' +
+          '<header class="cal-agenda-head">' +
+            '<div class="cal-agenda-title">' +
+              '<p class="cal-agenda-eyebrow">Agenda</p>' +
+              '<h3 class="cal-detail-title" id="calDetailTitle"></h3>' +
+            '</div>' +
+            '<span class="cal-agenda-count" id="calDetailCount"></span>' +
+          '</header>' +
           '<form class="cal-add" autocomplete="off">' +
             '<input class="input" name="quick" type="text" maxlength="200" aria-label="Add a task on the selected day">' +
             '<button type="submit" class="btn btn-primary btn-sm">Add</button>' +
@@ -67,6 +80,7 @@ export function createCalendarView({ store, actions }) {
     grid = root.querySelector('.cal-grid')
     titleEl = root.querySelector('#calTitle')
     detailHead = root.querySelector('#calDetailTitle')
+    detailCount = root.querySelector('#calDetailCount')
     detailList = root.querySelector('.cal-list')
     detailEmpty = root.querySelector('.cal-empty')
 
@@ -153,9 +167,14 @@ export function createCalendarView({ store, actions }) {
         const items = monthItems.get(cell.ts) || []
         const selected = cell.ts === selectedTs
         const isToday = cell.ts === today
-        const dots = items.slice(0, 3).map((item) =>
-          '<span class="cal-dot cal-dot--' + item.state + '"></span>'
-        ).join('')
+        const dots = items.slice(0, 3).map((item) => {
+          const tone = item.state === 'done'
+            ? 'done'
+            : item.task.priority && item.task.priority !== 'none'
+              ? 'p-' + item.task.priority
+              : item.state
+          return '<span class="cal-dot cal-dot--' + tone + '"></span>'
+        }).join('')
         const more = items.length > 3 ? '<span class="cal-more">+' + (items.length - 3) + '</span>' : ''
         const label = fmtDayShort(cell.ts) + (items.length ? ', ' + items.length + (items.length === 1 ? ' task' : ' tasks') : ', no tasks')
 
@@ -201,6 +220,13 @@ export function createCalendarView({ store, actions }) {
 
     detailEmpty.hidden = rows.length > 0
     detailEmpty.textContent = rows.length ? '' : (real.length ? '' : 'Nothing on this day.')
+    if (detailCount) {
+      detailCount.textContent = rows.length
+        ? rows.length + (rows.length === 1 ? ' task' : ' tasks')
+        : 'Free'
+      detailCount.classList.toggle('is-free', rows.length === 0)
+    }
+    root.querySelector('.cal-agenda')?.classList.toggle('is-empty', rows.length === 0)
   }
 
   function createVirtualRow(item) {

@@ -1,5 +1,5 @@
 // Tiny celebration burst when a task is completed. No dependencies.
-const COLORS = ['#ffb224', '#5b6cf0', '#7c3aed', '#22c55e', '#f97066']
+const COLORS = ['#e0b062', '#e4714f', '#a88ad4', '#6dc192', '#ff7f74']
 
 export function celebrate(anchor) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
