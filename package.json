@@ -1,0 +1,73 @@
+{
+  "name": "task-reminder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline task reminders for Android, Windows and the web.",
+  "author": "Tasks",
+  "main": "electron/main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "desktop": "npm run build && electron .",
+    "desktop:dev": "electron . --dev",
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "android:add": "cap add android",
+    "android:prepare": "node scripts/patch-android.mjs",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "cap open android",
+    "android:apk": "npm run android:sync && npm run android:prepare && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0",
+    "@capacitor/share": "^7.0.0",
+    "@fontsource/inter": "^5.1.0",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
+    "fake-indexeddb": "^6.0.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0"
+  },
+  "build": {
+    "appId": "app.taskreminder.desktop",
+    "productName": "Tasks",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "src/dates.js",
+      "src/recurrence.js",
+      "src/model.js",
+      "src/reminders/plan.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}

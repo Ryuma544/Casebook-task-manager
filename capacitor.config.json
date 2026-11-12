@@ -1,0 +1,14 @@
+{
+  "appId": "app.taskreminder.android",
+  "appName": "Tasks",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#fafafa"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#4c5bd4"
+    }
+  }
+}
