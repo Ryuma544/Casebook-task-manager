@@ -2,7 +2,7 @@
 // shared by the store, the legacy migration and backup import.
 
 import { defaultDue } from './dates.js'
-import { normalizeRepeat } from './recurrence.js'
+import { normalizeRepeat, nextOccurrence } from './recurrence.js'
 
 export const PRIORITIES = ['none', 'low', 'med', 'high']
 export const PRIORITY_LABELS = { none: 'None', low: 'Low', med: 'Medium', high: 'High' }
@@ -121,6 +121,29 @@ export function nextOccurrenceTask(task, nextDueAt, now = Date.now()) {
     updatedAt: now,
     deletedAt: null
   })
+}
+
+// A completed repeat rolls over here, so the desk (ticking a line, pressing
+// Done on the reminder card) and the scheduler (Done from a notification) make
+// the same next occurrence. normalizeTask only knows this model, so the desk's
+// own fields are put back by hand: the same urgent flag and the same checklist,
+// with the steps un-ticked because a repeat is the work, not the ticks.
+export function rollOverTask(task, now = Date.now()) {
+  if (!task || !task.repeat) return null
+  const counted = {
+    ...task.repeat,
+    occurrencesDone: (task.repeat.occurrencesDone || 0) + 1
+  }
+  const nextAt = nextOccurrence(task.dueAt, counted)
+  if (nextAt === null) return null
+  const next = nextOccurrenceTask(task, nextAt, now)
+  if (!next) return null
+  next.urgent = Boolean(task.urgent)
+  if (Array.isArray(task.subtasks) && task.subtasks.length) {
+    next.subtasks = task.subtasks.map((step) => ({ ...step, done: false, doneAt: null }))
+    next.subtasksOpen = task.subtasksOpen !== false
+  }
+  return next
 }
 
 export function isActive(task) {

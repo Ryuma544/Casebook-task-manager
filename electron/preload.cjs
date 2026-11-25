@@ -5,20 +5,37 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('taskBridge', {
   load: () => ipcRenderer.invoke('data:load'),
+  // Read once at start-up. The desk is rendered synchronously, so the file
+  // has to be in hand before React mounts; a small local JSON read is cheap.
+  loadSync: () => ipcRenderer.sendSync('data:loadSync'),
   save: (data) => ipcRenderer.invoke('data:save', data),
   readPdf: (id) => ipcRenderer.invoke('pdf:read', id),
   writePdf: (id, bytes) => ipcRenderer.invoke('pdf:write', id, bytes),
   deletePdf: (id) => ipcRenderer.invoke('pdf:delete', id),
-  setReminders: (list) => ipcRenderer.invoke('reminders:set', list),
-  cancelReminder: (id) => ipcRenderer.invoke('reminders:cancel', id),
-  cancelAll: () => ipcRenderer.invoke('reminders:cancelAll'),
+  readPages: (id) => ipcRenderer.invoke('pages:read', id),
+  writePages: (id, pages) => ipcRenderer.invoke('pages:write', id, pages),
+  deletePages: (id) => ipcRenderer.invoke('pages:delete', id),
   notify: (options) => ipcRenderer.invoke('notify', options),
-  saveFile: (options) => ipcRenderer.invoke('file:save', options),
-  pickFile: (options) => ipcRenderer.invoke('file:pick', options),
-  openExternal: (url) => ipcRenderer.invoke('shell:open', url),
   info: () => ipcRenderer.invoke('app:info'),
-  setStartAtLogin: (enabled) => ipcRenderer.invoke('app:startAtLogin', enabled),
-  quit: () => ipcRenderer.invoke('app:quit'),
+  startAtLogin: (enabled) => ipcRenderer.invoke('app:startAtLogin', enabled),
+  missed: () => ipcRenderer.invoke('reminders:missed'),
+  acknowledgeMissed: (ids) => ipcRenderer.invoke('reminders:acknowledge', ids),
+  openLog: () => ipcRenderer.invoke('app:openLog'),
+  saveFile: (options) => ipcRenderer.invoke('file:save', options),
+  pickFile: () => ipcRenderer.invoke('file:pick'),
+  // Present only when main appends the switch to this frame's argv, which it
+  // does solely for a --test-hooks launch.
+  ...(Array.isArray(process.argv) && process.argv.includes('--casebook-test-hooks')
+    ? { testHook: (name, args) => ipcRenderer.invoke('debug:testHook', name, args) }
+    : {}),
+  reminderToggle: (checked) => ipcRenderer.invoke('reminder:toggle', { checked }),
+
+  windowControls: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    close: () => ipcRenderer.invoke('window:close')
+  },
 
   onAction: (handler) => {
     const listener = (_event, payload) => handler(payload)

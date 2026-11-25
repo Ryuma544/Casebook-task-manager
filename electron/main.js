@@ -2,31 +2,65 @@
 // reminders fire with the window closed. Data is one JSON document in
 // userData, written atomically; PDFs are separate files.
 
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage } from 'electron'
+import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, screen, session, powerMonitor } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { buildSchedule, MAX_SCHEDULED } from '../src/reminders/plan.js'
-import { normalizeTask, nextOccurrenceTask } from '../src/model.js'
-import { nextOccurrence } from '../src/recurrence.js'
+import { buildSchedule, missedTasks, MAX_SCHEDULED } from '../src/reminders/plan.js'
+import { normalizeTask } from '../src/model.js'
 import { fmtFull } from '../src/dates.js'
+import {
+  acknowledgeMissed, applyTaskAction, mergeData, openTaskPayload
+} from './reminder-ops.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isDev = process.argv.includes('--dev')
+const isWarmup = process.argv.includes('--warmup')
+// A normal launch never passes this, and a shipped (packaged) build never
+// honours it: the flag turns on the driver in scripts/verify-desktop.mjs, which
+// can finish, snooze and write files. `!app.isPackaged` means a stray
+// `Casebook.exe --test-hooks` cannot open that door in a release.
+const testHooks = process.argv.includes('--test-hooks') && !app.isPackaged
 
-// The npm package is "task-reminder", but the app is "Tasks". Pin userData so
-// data lands in %APPDATA%/Tasks on Windows instead of the package name.
-app.setName('Tasks')
-app.setPath('userData', path.join(app.getPath('appData'), 'Tasks'))
+// The app is "Casebook". Data now lives in its own folder; on first run after
+// the rename, copy the old "Tasks" folder across so existing cases are not lost.
+app.setName('Casebook')
+
+// A throwaway data folder for the verification run, so it never touches the
+// reader's real desk. Only an unpackaged build (dev, or the driver) reads it:
+// a shipped Casebook always uses its own folder, whatever its environment says.
+const userDataOverride = !app.isPackaged && process.env.CASEBOOK_USER_DATA
+  ? process.env.CASEBOOK_USER_DATA
+  : ''
+let casebookData = userDataOverride || path.join(app.getPath('userData'), 'Casebook')
+let fsCpSync = null
+try {
+  const legacyData = path.join(app.getPath('userData'), 'Tasks')
+  if (fs.existsSync(legacyData)) {
+    fs.cpSync(legacyData, casebookData, { recursive: true, force: false, errorOnExist: false })
+  }
+} catch (error) {
+  console.warn('Could not migrate legacy Tasks data:', error.message)
+}
+
+app.setPath('userData', casebookData)
 
 let win = null
 let tray = null
 let isQuitting = false
 let timers = new Map()
 let scheduled = []
+let pausedUntil = 0
+let missedAtBoot = []
+let lastArmKey = ''
+let logPath = ''
+let notifyLogPath = ''
+let testDialogPath = null
 let dataPath = ''
 let pdfDir = ''
+let firstShow = true
+let lastCasebookReplay = 0
 
 /* --------------------------------------------------------------------------
    Data (atomic writes)
@@ -50,7 +84,119 @@ function readData() {
   }
 }
 
+// A data.json we cannot parse is not an empty desk. Its bytes are moved to a
+// sidecar file before anything else touches the path, so a save can never
+// replace the user's tasks with defaults.
+//   null  -> the file is readable, or absent: safe to write.
+//   path  -> the file was unreadable and is now kept at `path`.
+//   false -> the file is unreadable and could not be preserved: do not write.
+function quarantineUnreadableData() {
+  let raw
+  try {
+    raw = fs.readFileSync(dataPath, 'utf8')
+  } catch (error) {
+    return null
+  }
+  try {
+    JSON.parse(raw)
+    return null
+  } catch (error) {
+    /* unreadable: fall through and set it aside */
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const target = dataPath + '.corrupt-' + stamp
+  try {
+    fs.renameSync(dataPath, target)
+  } catch (error) {
+    try {
+      fs.writeFileSync(target, raw)
+      fs.unlinkSync(dataPath)
+    } catch (inner) {
+          logLine('[data] unreadable data.json could not be set aside: ' + inner.message)
+      return false
+    }
+  }
+  logLine('[data] unreadable data.json kept as ' + path.basename(target))
+  return target
+}
+
+// null means "no file yet", which the renderer uses to migrate a desk that
+// was saved in the browser's localStorage before the file existed. An
+// unreadable file is treated the same way, but only after its bytes are kept:
+// the mount save then starts a fresh file instead of overwriting the old one.
+function readDataIfPresent() {
+  if (quarantineUnreadableData() === false) return null
+  try {
+    if (!fs.existsSync(dataPath)) return null
+  } catch (error) {
+    return null
+  }
+  return readData()
+}
+
+// A small log beside the data file, so "why didn't it fire?" can be answered
+// on a machine where the console is not open. Rotated once at 256 KB.
+// The only source of a test file path: the dev hook. Null in every normal
+// launch, so both file handlers below fall through to the real dialog.
+function testFileTarget() {
+  return testHooks ? testDialogPath : null
+}
+
+// A test path may only point inside the OS temp folder or this app's own data
+// folder, so even a mistyped hook cannot write over something else.
+function withinTestArea(target) {
+  try {
+    const resolved = path.resolve(target)
+    return [app.getPath('temp'), dataDir()].some((root) => {
+      const base = path.resolve(root)
+      return resolved === base || resolved.startsWith(base + path.sep)
+    })
+  } catch (error) {
+    return false
+  }
+}
+
+function logLine(message) {
+  console.log(message)
+  if (!logPath) return
+  try {
+    if (fs.existsSync(logPath) && fs.statSync(logPath).size > 256 * 1024) {
+      fs.renameSync(logPath, logPath + '.old')
+    }
+    fs.appendFileSync(logPath, new Date().toISOString() + ' ' + message + '\n')
+  } catch (error) {
+    /* logging must never break the app */
+  }
+}
+
+// The verification driver needs to know a notification was raised without the
+// OS painting it. Only written when the app runs with --test-hooks.
+function recordNotification(payload) {
+  if (!testHooks || !notifyLogPath) return
+  try {
+    fs.appendFileSync(notifyLogPath, JSON.stringify({ at: Date.now(), ...payload }) + '\n')
+  } catch (error) {
+    /* the record is a convenience, not the app */
+  }
+}
+
+// One rolling copy of the last good file, refreshed at each launch. The atomic
+// write protects against a torn file, not against a bad edit or a reset.
+function keepLaunchCopy() {
+  try {
+    if (!fs.existsSync(dataPath)) return
+    const raw = fs.readFileSync(dataPath, 'utf8')
+    JSON.parse(raw)
+    fs.writeFileSync(dataPath + '.bak', raw)
+  } catch (error) {
+    /* the unreadable case is handled by the quarantine below */
+  }
+}
+
 function writeData(data) {
+  // Belt and braces: any write path (a task edit, a notification action) must
+  // also refuse to clobber a file that stopped parsing since the last read.
+  if (quarantineUnreadableData() === false) return false
   fs.mkdirSync(dataDir(), { recursive: true })
   const tmp = dataPath + '.tmp'
   const fd = fs.openSync(tmp, 'w')
@@ -61,10 +207,17 @@ function writeData(data) {
     fs.closeSync(fd)
   }
   fs.renameSync(tmp, dataPath)
+  return true
 }
 
 function pdfPath(id) {
   return path.join(pdfDir, String(id).replace(/[^a-zA-Z0-9_-]/g, '') + '.pdf')
+}
+
+// The drawn page images are kept beside the original PDF. Opening the folder
+// then costs one small file read instead of parsing and painting the PDF again on every launch.
+function pagesPath(id) {
+  return path.join(pdfDir, String(id).replace(/[^a-zA-Z0-9_-]/g, '') + '.pages.json')
 }
 
 /* --------------------------------------------------------------------------
@@ -92,14 +245,74 @@ function setReminders(list) {
   updateTray()
 }
 
+// Safe to call often: sleep, wake, focus and clock changes all land here, and
+// only a change in what is armed writes a new line to the log.
 function rescheduleFromDisk() {
   const data = readData()
   const tasks = data.tasks.map(normalizeTask).filter(Boolean)
-  setReminders(buildSchedule(tasks, { now: Date.now(), settings: data.settings }))
+  if (pausedUntil > Date.now()) {
+    setReminders([])
+    const pausedKey = 'paused:' + pausedUntil
+    if (pausedKey !== lastArmKey) {
+      lastArmKey = pausedKey
+      logLine('[reminders] paused until ' + new Date(pausedUntil).toISOString())
+    }
+    return
+  }
+  pausedUntil = 0
+  // The desk's Settings copy says the bell tolls when a line falls due, so a
+  // task with no lead of its own alarms at the due time instead of inheriting
+  // the planner's 5-minute default (which would drop tasks due sooner than that).
+  const settings = { ...data.settings, defaultLead: 0 }
+  setReminders(buildSchedule(tasks, { now: Date.now(), settings }))
+  const next = scheduled[0]
+  const key = scheduled.length + '|' + (next ? next.at + ':' + next.taskId : '')
+  if (key === lastArmKey) return
+  lastArmKey = key
+  logLine('[reminders] ' + scheduled.length + ' armed' +
+    (next ? ', next in ' + Math.max(0, Math.round((next.at - Date.now()) / 1000)) + 's: ' + next.title : ''))
+}
+
+let pauseTimer = null
+
+function pauseReminders(minutes) {
+  pausedUntil = Date.now() + minutes * 60000
+  lastArmKey = ''
+  if (pauseTimer) clearTimeout(pauseTimer)
+  // The pause has to end by itself; a tray menu is not a place to leave a
+  // switch that silently swallows a day of reminders.
+  pauseTimer = setTimeout(() => { pauseTimer = null; resumeReminders() }, minutes * 60000)
+  rescheduleFromDisk()
+  updateTray()
+}
+
+function resumeReminders() {
+  if (pauseTimer) {
+    clearTimeout(pauseTimer)
+    pauseTimer = null
+  }
+  pausedUntil = 0
+  lastArmKey = ''
+  rescheduleFromDisk()
+  updateTray()
 }
 
 function fireReminder(reminder) {
   if (!Notification.isSupported()) return
+  // The Reminders switch in Settings has to reach the scheduler, or the toggle
+  // would only ever change a number in the data file.
+  const data = readData()
+  if (data.settings.notifications === false) return
+  if (pausedUntil > Date.now()) return
+  logLine('[reminders] fired ' + JSON.stringify(reminder.title) + ' for ' + new Date(reminder.at).toISOString())
+  recordNotification({ kind: 'reminder', title: reminder.title, taskId: reminder.taskId, at: reminder.at })
+  // A snoozed task that fires now must lose its snooze, or the next plan
+  // rebuilds the same (already past) alarm and it never moves again.
+  const snoozed = data.tasks.find((task) => task.id === reminder.taskId && task.snoozeUntil > 0)
+  if (snoozed) {
+    snoozed.snoozeUntil = 0
+    writeData(data)
+  }
   const notification = new Notification({
     title: reminder.title,
     body: reminder.body,
@@ -113,13 +326,13 @@ function fireReminder(reminder) {
     silent: true
   })
 
-  // Actions are macOS-only in Electron; Windows users click through to the app.
   notification.on('action', (_event, index) => {
     applyAction(index === 0 ? 'done' : 'snooze', reminder.taskId)
   })
   notification.on('click', () => {
     showWindow()
-    send({ type: 'action', action: 'open', taskId: reminder.taskId })
+    // The desk decides what "open" means; it needs the line, not just a window.
+    send(openTaskPayload(reminder))
   })
   notification.show()
   rescheduleFromDisk()
@@ -127,33 +340,13 @@ function fireReminder(reminder) {
 
 function applyAction(action, taskId) {
   if (!taskId) return
-  const data = readData()
-  const task = data.tasks.find((item) => item.id === taskId)
-  if (!task) return
-  const now = Date.now()
-
-  if (action === 'done') {
-    task.done = true
-    task.doneAt = now
-    task.snoozeUntil = 0
-    if (task.repeat && Array.isArray(data.tasks)) {
-      const counted = { ...task.repeat, occurrencesDone: (task.repeat.occurrencesDone || 0) + 1 }
-      const nextAt = nextOccurrence(task.dueAt, counted)
-      if (nextAt !== null) {
-        const next = nextOccurrenceTask(normalizeTask(task), nextAt, now)
-        if (next) data.tasks.push(next)
-      }
-    }
-  } else if (action === 'snooze') {
-    const minutes = typeof data.settings.defaultSnooze === 'number' ? data.settings.defaultSnooze : 15
-    task.snoozeUntil = now + minutes * 60000
-    task.notifiedFor = null
-  }
+  const data = applyTaskAction(readData(), action, taskId, Date.now())
+  if (!data) return
 
   writeData(data)
   rescheduleFromDisk()
   // The renderer holds an in-memory copy; ask it to reload from disk.
-  send({ type: 'resume' })
+  send({ type: 'resume', tasksChanged: true })
 }
 
 /* --------------------------------------------------------------------------
@@ -161,13 +354,23 @@ function applyAction(action, taskId) {
    -------------------------------------------------------------------------- */
 
 function createWindow() {
+  // The desk is drawn for a 1440×900 canvas. Open as large as the display
+  // comfortably allows, and never smaller than the compact layout.
+  const workArea = screen.getPrimaryDisplay().workAreaSize
+  const width = Math.min(1440, Math.max(1100, workArea.width - 80))
+  const height = Math.min(900, Math.max(720, workArea.height - 80))
+
   win = new BrowserWindow({
-    width: 920,
-    height: 820,
-    minWidth: 360,
-    minHeight: 480,
-    backgroundColor: '#fafafa',
-    title: 'Tasks',
+    width,
+    height,
+    minWidth: 1024,
+    minHeight: 700,
+    center: true,
+    backgroundColor: '#0B0E11',
+    title: 'Casebook',
+    frame: false,
+    thickFrame: true,
+    hasShadow: true,
     autoHideMenuBar: true,
     show: false,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
@@ -175,14 +378,56 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true,
+      // Tells the preload it may expose the driver's bridge. Normal runs
+      // append nothing, so window.taskBridge has no testHook at all.
+      additionalArguments: testHooks ? ['--casebook-test-hooks'] : []
     }
   })
 
-  if (isDev) win.loadURL('http://localhost:5173')
-  else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
+  // The window only ever shows the local app. Any attempt to navigate away or
+  // to open a second window is denied; plain web links go to the OS browser.
+  const appUrl = isDev
+    ? 'http://localhost:5173'
+    : pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href
 
-  win.once('ready-to-show', () => win.show())
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  // A window coming back into view is a cheap moment to re-arm: the machine
+  // may have slept while the window was hidden.
+  win.on('focus', () => rescheduleFromDisk())
+
+  win.webContents.on('will-navigate', (event, url) => {
+    const allowed =
+      url === appUrl ||
+      url.startsWith(appUrl + '#') ||
+      url.startsWith(appUrl + '?') ||
+      (isDev && url.startsWith(appUrl + '/'))
+    if (!allowed) event.preventDefault()
+  })
+
+  if (isDev) {
+    win.loadURL('http://localhost:5173' + (isWarmup ? '?warmup=1' : ''))
+  } else {
+    win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), isWarmup ? { query: { warmup: '1' } } : undefined)
+  }
+
+  if (isWarmup) {
+    // The installer starts the app once, hidden, so Windows scans and caches
+    // the Electron binary before the reader's first real launch. Quit as soon
+    // as the renderer has painted; the timer is a safety net.
+    const finish = () => {
+      isQuitting = true
+      app.quit()
+    }
+    win.once('ready-to-show', finish)
+    setTimeout(finish, 20000)
+  } else {
+    win.once('ready-to-show', () => win.show())
+  }
 
   win.on('close', (event) => {
     if (isQuitting) return
@@ -191,6 +436,27 @@ function createWindow() {
   })
 
   win.on('focus', () => send({ type: 'resume' }))
+  win.on('maximize', () => send({ type: 'window:maximized', value: true }))
+  win.on('unmaximize', () => send({ type: 'window:maximized', value: false }))
+
+  // Every road back to the desk goes through one of these: a hidden window is
+  // shown again, or a minimised one is restored straight from the taskbar (which
+  // never calls showWindow). The cover is replayed for both.
+  win.on('show', () => {
+    if (firstShow) {
+      firstShow = false
+      return
+    }
+    replayCasebook()
+  })
+  win.on('restore', replayCasebook)
+}
+
+function replayCasebook() {
+  const now = Date.now()
+  if (now - lastCasebookReplay < 600) return
+  lastCasebookReplay = now
+  send({ type: 'casebook:reopen' })
 }
 
 function showWindow() {
@@ -198,27 +464,38 @@ function showWindow() {
     createWindow()
     return
   }
+  // Bringing the window back from the tray (or from a second launch) counts as
+  // opening the app again, so the casebook is shut and swung open once more.
+  // Minimised windows announce themselves through the 'restore' event instead.
+  const reopening = !win.isVisible() && !win.isMinimized()
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
+  if (reopening) replayCasebook()
 }
 
 function send(payload) {
   if (win && !win.isDestroyed()) win.webContents.send('action', payload)
 }
 
-function updateTray() {
-  if (!tray) return
+// Kept separate from the Tray so the labels can be read back without a mouse.
+function trayMenuTemplate() {
+  const paused = pausedUntil > Date.now()
   const next = scheduled[0]
-  const tooltip = next
-    ? 'Tasks — next: ' + next.title + ' · ' + fmtFull(next.at, true)
-    : 'Tasks — nothing scheduled'
-  tray.setToolTip(tooltip)
-  const menu = Menu.buildFromTemplate([
-    { label: 'Open Tasks', click: showWindow },
+  const pausedLabel = 'Paused until ' + new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return [
+    { label: 'Open Casebook', click: showWindow },
     { type: 'separator' },
-    { label: next ? 'Next: ' + next.title : 'Nothing scheduled', enabled: false },
-    { label: next ? fmtFull(next.at, true) : '', enabled: false },
+    {
+      label: paused ? pausedLabel : next ? 'Next: ' + next.title : 'Nothing scheduled',
+      enabled: false
+    },
+    { label: paused ? '' : next ? fmtFull(next.at, true) : '', enabled: false },
+    { type: 'separator' },
+    {
+      label: paused ? 'Resume reminders' : 'Pause reminders for 1 hour',
+      click: () => (pausedUntil > Date.now() ? resumeReminders() : pauseReminders(60))
+    },
     { type: 'separator' },
     {
       label: 'Quit',
@@ -227,8 +504,20 @@ function updateTray() {
         app.quit()
       }
     }
-  ])
-  tray.setContextMenu(menu)
+  ]
+}
+
+function updateTray() {
+  if (!tray) return
+  const next = scheduled[0]
+  const paused = pausedUntil > Date.now()
+  const pausedLabel = 'Paused until ' + new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  tray.setToolTip(paused
+    ? 'Casebook — reminders ' + pausedLabel.toLowerCase()
+    : next
+      ? 'Casebook — next: ' + next.title + ' · ' + fmtFull(next.at, true)
+      : 'Casebook — nothing scheduled')
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate()))
 }
 
 function createTray() {
@@ -243,32 +532,79 @@ function createTray() {
    IPC
    -------------------------------------------------------------------------- */
 
+// Every IPC call must come from the app's own top-level frame. The preload is
+// the only intended caller; this keeps any other frame or injected script from
+// driving file writes, PDF deletion or window controls.
+function isTrustedSender(event) {
+  if (!win || win.isDestroyed()) return false
+  if (event.sender !== win.webContents) return false
+  const frame = event.senderFrame
+  // parent is null only for the top-level frame; subframes are not trusted.
+  return !!frame && frame.parent === null
+}
+
+function handle(channel, listener) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedSender(event)) return null
+    return listener(event, ...args)
+  })
+}
+
 function registerIpc() {
-  ipcMain.handle('data:load', () => readData())
-  ipcMain.handle('data:save', (_event, data) => {
-    writeData(data)
-    rescheduleFromDisk()
-    return true
+  handle('data:load', () => readData())
+
+  // The renderer's boot read. Synchronous on purpose: the desk renders from a
+  // synchronous snapshot, and this is one small local file.
+  ipcMain.on('data:loadSync', (event) => {
+    event.returnValue = isTrustedSender(event) ? readDataIfPresent() : null
   })
 
-  ipcMain.handle('pdf:read', (_event, id) => {
+  // The desk saves the tasks it owns. Anything else in the file (pdfs, meta)
+  // is preserved, and the scheduler is rebuilt from whatever just landed.
+  handle('data:save', (_event, patch) => {
+    const saved = writeData(mergeData(readData(), patch))
+    rescheduleFromDisk()
+    return saved
+  })
+
+  handle('pdf:read', (_event, id) => {
     try { return fs.readFileSync(pdfPath(id)) } catch (error) { return null }
   })
-  ipcMain.handle('pdf:write', (_event, id, bytes) => {
+  handle('pdf:write', (_event, id, bytes) => {
     fs.mkdirSync(pdfDir, { recursive: true })
     fs.writeFileSync(pdfPath(id), Buffer.from(bytes))
     return true
   })
-  ipcMain.handle('pdf:delete', (_event, id) => {
+  handle('pdf:delete', (_event, id) => {
     try { fs.unlinkSync(pdfPath(id)) } catch (error) { /* already gone */ }
+    try { fs.unlinkSync(pagesPath(id)) } catch (error) { /* already gone */ }
     return true
   })
 
-  ipcMain.handle('reminders:set', (_event, list) => {
+  handle('pages:read', (_event, id) => {
+    try {
+      const pages = JSON.parse(fs.readFileSync(pagesPath(id), 'utf8'))
+      return Array.isArray(pages) && pages.length ? pages : null
+    } catch (error) {
+      return null
+    }
+  })
+  handle('pages:write', (_event, id, pages) => {
+    if (!Array.isArray(pages) || !pages.length) return false
+    fs.mkdirSync(pdfDir, { recursive: true })
+    fs.writeFileSync(pagesPath(id), JSON.stringify(pages))
+    return true
+  })
+  handle('pages:delete', (_event, id) => {
+    try { fs.unlinkSync(pagesPath(id)) } catch (error) { /* already gone */ }
+    return true
+  })
+
+  handle('reminders:set', (_event, list) => {
     setReminders(list)
     return true
   })
-  ipcMain.handle('reminders:cancel', (_event, id) => {
+  handle('reminders:cancel', (_event, id) => {
     const timer = timers.get(id)
     if (timer) {
       clearTimeout(timer)
@@ -276,34 +612,122 @@ function registerIpc() {
     }
     return true
   })
-  ipcMain.handle('reminders:cancelAll', () => {
+  handle('reminders:cancelAll', () => {
     clearTimers()
     return true
   })
 
-  ipcMain.handle('notify', (_event, options) => {
+  // Lines that fell due while the app was closed, read once at launch.
+  handle('reminders:missed', () => missedAtBoot)
+  handle('reminders:acknowledge', (_event, ids) => {
+    const list = Array.isArray(ids) ? ids : []
+    if (!list.length) return true
+    const data = readData()
+    data.tasks = acknowledgeMissed(data.tasks, list)
+    missedAtBoot = []
+    writeData(data)
+    rescheduleFromDisk()
+    // The renderer's copy lacks the new notifiedFor stamps; hand it the file.
+    send({ type: 'resume', tasksChanged: true })
+    return true
+  })
+
+  handle('app:openLog', () => {
+    if (!logPath) return false
+    shell.openPath(logPath)
+    return true
+  })
+
+  // The driver's side of the app: a toast click, a tray menu item and a file
+  // dialog, minus the OS in front of them. Registered only for --test-hooks,
+  // and every call still passes the same sender check as the rest of the IPC.
+  if (testHooks) {
+    handle('debug:testHook', (_event, name, args) => {
+      switch (name) {
+        case 'openTask':
+          // Exactly what notification.on('click') posts.
+          send(openTaskPayload({ taskId: args?.taskId, title: args?.title || '' }))
+          return true
+        case 'pause':
+          pauseReminders(Number(args?.minutes) || 60)
+          return true
+        case 'resume':
+          resumeReminders()
+          return true
+        case 'tray':
+          return {
+            pausedUntil: pausedUntil > Date.now() ? pausedUntil : 0,
+            scheduled: scheduled.length,
+            labels: trayMenuTemplate().map((item) => item.label).filter(Boolean)
+          }
+        case 'dialogPath': {
+          const requested = typeof args?.path === 'string' && args.path ? path.resolve(args.path) : null
+          testDialogPath = requested && withinTestArea(requested) ? requested : null
+          return testDialogPath
+        }
+        case 'notifications':
+          try {
+            return fs.readFileSync(notifyLogPath, 'utf8')
+              .trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+          } catch (error) {
+            return []
+          }
+        case 'dataPath':
+          return dataPath
+        default:
+          return null
+      }
+    })
+  }
+
+  handle('reminder:toggle', (_event, { checked }) => {
+    const data = readData()
+    data.settings.notifications = checked
+    writeData(data)
+    rescheduleFromDisk()
+    return true
+  })
+
+  handle('notify', (_event, options) => {
     if (!Notification.isSupported()) return false
     const notification = new Notification({
-      title: options?.title || 'Tasks',
+      title: options?.title || 'Casebook',
       body: options?.body || '',
       icon: path.join(__dirname, '..', 'build', 'icon.png')
     })
     notification.on('click', showWindow)
     notification.show()
+    recordNotification({ kind: 'notify', title: options?.title || '', body: options?.body || '' })
     return true
   })
 
-  ipcMain.handle('file:save', async (_event, options) => {
+  handle('file:save', async (_event, options) => {
+    // The driver sets a path instead of opening a dialog; the bytes written are
+    // still exactly what the renderer produced.
+    const testTarget = testFileTarget()
+    if (testTarget) {
+      fs.writeFileSync(testTarget, Buffer.from(options?.bytes || []))
+      return { ok: true, method: 'test', path: testTarget }
+    }
     const result = await dialog.showSaveDialog(win, {
       title: 'Save',
-      defaultPath: options?.name || 'tasks-backup.json'
+      defaultPath: options?.name || 'casebook-backup.json'
     })
     if (result.canceled || !result.filePath) return { ok: false, method: 'cancelled' }
     fs.writeFileSync(result.filePath, Buffer.from(options?.bytes || []))
     return { ok: true, method: 'dialog', path: result.filePath }
   })
 
-  ipcMain.handle('file:pick', async (_event, options) => {
+  handle('file:pick', async (_event, options) => {
+    const testTarget = testFileTarget()
+    if (testTarget) {
+      try {
+        const bytes = fs.readFileSync(testTarget)
+        return { name: path.basename(testTarget), type: 'application/json', data: bytes.toString('base64') }
+      } catch (error) {
+        return null
+      }
+    }
     const result = await dialog.showOpenDialog(win, {
       title: 'Choose a file',
       properties: ['openFile'],
@@ -323,22 +747,44 @@ function registerIpc() {
     }
   })
 
-  ipcMain.handle('shell:open', (_event, url) => {
-    if (typeof url === 'string' && /^https?:/i.test(url)) shell.openExternal(url)
+  handle('shell:open', (_event, url) => {
+    if (typeof url !== 'string' || !/^https?:/i.test(url)) return { ok: false }
+    shell.openExternal(url)
     return { ok: true }
   })
 
-  ipcMain.handle('app:info', () => ({
+  handle('app:info', () => ({
     scheduled: scheduled.length,
+    pausedUntil: pausedUntil > Date.now() ? pausedUntil : 0,
     startAtLogin: app.getLoginItemSettings().openAtLogin
   }))
 
-  ipcMain.handle('app:startAtLogin', (_event, enabled) => {
+  handle('app:startAtLogin', (_event, enabled) => {
     app.setLoginItemSettings({ openAtLogin: !!enabled, openAsHidden: true })
     return app.getLoginItemSettings().openAtLogin
   })
 
-  ipcMain.handle('app:quit', () => {
+  handle('window:minimize', () => {
+    if (win && !win.isDestroyed()) win.minimize()
+  })
+
+  handle('window:toggleMaximize', () => {
+    if (!win || win.isDestroyed()) return false
+    if (win.isMaximized()) win.unmaximize()
+    else win.maximize()
+    return win.isMaximized()
+  })
+
+  handle('window:isMaximized', () => {
+    if (!win || win.isDestroyed()) return false
+    return win.isMaximized()
+  })
+
+  handle('window:close', () => {
+    if (win && !win.isDestroyed()) win.close()
+  })
+
+  handle('app:quit', () => {
     isQuitting = true
     app.quit()
   })
@@ -357,14 +803,39 @@ if (!gotLock) {
   app.whenReady().then(() => {
     dataPath = path.join(app.getPath('userData'), 'data.json')
     pdfDir = path.join(app.getPath('userData'), 'pdfs')
+    logPath = path.join(app.getPath('userData'), 'casebook.log')
+    notifyLogPath = path.join(app.getPath('userData'), 'notifications.jsonl')
     fs.mkdirSync(pdfDir, { recursive: true })
 
-    if (process.platform === 'win32') app.setAppUserModelId('app.taskreminder.desktop')
+    keepLaunchCopy()
+    // Read before the renderer's mount save can touch the file: an unreadable
+    // file is quarantined here, and missed lines are counted from the file as
+    // it was left at the last quit.
+    const bootData = readDataIfPresent()
+    missedAtBoot = missedTasks(
+      (bootData?.tasks || []).map(normalizeTask).filter(Boolean),
+      Date.now()
+    ).map((task) => ({ id: task.id, title: task.title, dueAt: task.dueAt }))
+
+    if (process.platform === 'win32') app.setAppUserModelId('app.casebook.desktop')
+
+    // The weather dial asks the OS for a position so it can show the right
+    // city. Only that permission is granted; everything else stays denied.
+    // NOTE: setPermissionRequestHandler is deprecated in Electron 45; only the
+    // permission check handler remains.
+    session.defaultSession.setPermissionCheckHandler((_contents, permission) => {
+      return permission === 'geolocation'
+    })
 
     registerIpc()
     createWindow()
-    createTray()
+    if (!isWarmup) createTray()
     rescheduleFromDisk()
+
+    // setTimeout does not survive a suspended machine or a clock change, so
+    // the plan is rebuilt from the file whenever the machine comes back.
+    powerMonitor.on('resume', () => rescheduleFromDisk())
+    powerMonitor.on('unlock-screen', () => rescheduleFromDisk())
 
     app.on('activate', () => showWindow())
   })

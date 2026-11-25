@@ -1,0 +1,261 @@
+import { useEffect, useRef, useState } from 'react'
+import { Bell, Volume2, Clock, ListChecks, Lamp, FileText, MapPin, Trash2, ShieldCheck, ClipboardList, FolderOpen, Timer, Power, Download, Upload, ScrollText } from 'lucide-react'
+import { useGSAP } from '@gsap/react'
+import gsap from 'gsap'
+import { fmtBriefDate } from '../data.js'
+import { canMoveFiles, exportDesk, importDesk } from '../backup.js'
+
+function Toggle({ checked, onChange, label }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={'desk-toggle' + (checked ? ' is-on' : '')}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="desk-toggle__track" aria-hidden="true">
+        <span className="desk-toggle__knob" />
+      </span>
+      <span className="desk-toggle__state">{checked ? 'ON' : 'OFF'}</span>
+    </button>
+  )
+}
+
+export default function SettingsView({
+  prefs, onChange, weather, timetable, tasks, now, lamp, onToggleLamp, onReset
+}) {
+  const sheetRef = useRef(null)
+
+  // Start at login and the armed count live in the shell, not in the desk's
+  // preferences, so they are read from it and written straight back.
+  const [shellInfo, setShellInfo] = useState(null)
+  useEffect(() => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.info) return undefined
+    let alive = true
+    bridge.info()
+      .then((info) => { if (alive) setShellInfo(info || {}) })
+      .catch(() => { /* no shell, no switch */ })
+    return () => { alive = false }
+  }, [])
+
+  const startAtLogin = shellInfo ? Boolean(shellInfo.startAtLogin) : null
+
+  const changeStartAtLogin = async (checked) => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.startAtLogin) return
+    try {
+      const enabled = await bridge.startAtLogin(checked)
+      setShellInfo((info) => ({ ...(info || {}), startAtLogin: Boolean(enabled) }))
+    } catch (error) {
+      /* leave the switch showing the state the OS still has */
+    }
+  }
+
+  const [backup, setBackup] = useState({ busy: false, message: '' })
+
+  const runExport = async () => {
+    setBackup({ busy: true, message: '' })
+    try {
+      const result = await exportDesk()
+      setBackup({
+        busy: false,
+        message: result?.ok
+          ? 'A copy was written to ' + (result.path || 'the file you chose') + '.'
+          : (result?.reason || 'The copy was not written.')
+      })
+    } catch (error) {
+      setBackup({ busy: false, message: 'The copy was not written.' })
+    }
+  }
+
+  const runImport = async () => {
+    const sure = window.confirm(
+      'Restore a copy over this desk? Every task, note and entry currently on it is replaced.'
+    )
+    if (!sure) return
+    setBackup({ busy: true, message: '' })
+    try {
+      const result = await importDesk()
+      if (!result?.ok) {
+        setBackup({ busy: false, message: result?.reason || 'Nothing was restored.' })
+        return
+      }
+      // Everything is read fresh from the file and the drawer.
+      window.location.reload()
+    } catch (error) {
+      setBackup({ busy: false, message: 'That copy could not be restored.' })
+    }
+  }
+
+  const openLog = () => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    bridge?.openLog?.()
+  }
+  useGSAP(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    gsap.fromTo('.settings-block', { y: 16, opacity: 0 }, {
+      y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out'
+    })
+  }, { scope: sheetRef })
+
+  const rows = [
+    { key: 'notifications', label: 'Reminders', hint: 'Toll the small bell when a line falls due.', Icon: Bell },
+    { key: 'sound', label: 'Paper sounds', hint: 'A quiet rustle when papers are moved.', Icon: Volume2 },
+    { key: 'hour12', label: '12-hour clock', hint: 'Show 4:00 PM rather than 16:00.', Icon: Clock },
+    { key: 'showCompleted', label: 'Keep finished lines', hint: 'Leave completed tasks visible on the clipboard.', Icon: ListChecks }
+  ]
+
+  return (
+    <section className="settings-page parchment" ref={sheetRef} aria-label="Desk settings">
+      <span className="brass-pin brass-pin--tl" aria-hidden="true" />
+      <span className="brass-pin brass-pin--tr" aria-hidden="true" />
+      <span className="paper-stain paper-stain--g" aria-hidden="true" />
+
+      <header className="settings-head">
+        <p className="notes-head__eyebrow">The back of the drawer</p>
+        <h1 className="settings-head__title">DESK SETTINGS</h1>
+        <p className="settings-head__sub">A few brass switches, and the state of the desk.</p>
+      </header>
+
+      <div className="settings-columns">
+        <div className="settings-block">
+          <h2 className="settings-block__title">PREFERENCES</h2>
+          <div className="settings-rows">
+            {rows.map(({ key, label, hint, Icon }) => (
+              <div className="settings-row" key={key}>
+                <span className="settings-row__icon"><Icon size={17} strokeWidth={1.4} aria-hidden="true" /></span>
+                <span className="settings-row__copy">
+                  <span className="settings-row__label">{label}</span>
+                  <span className="settings-row__hint">{hint}</span>
+                </span>
+                <Toggle
+                  checked={!!prefs[key]}
+                  label={label}
+                  onChange={(checked) => {
+                    onChange({ [key]: checked })
+                    if (key === 'notifications') {
+                      window.taskBridge?.reminderToggle(checked)
+                    }
+                  }}
+                />
+              </div>
+            ))}
+            {/* Only the desktop shell can register a login item. */}
+            {startAtLogin !== null && (
+              <div className="settings-row">
+                <span className="settings-row__icon"><Power size={17} strokeWidth={1.4} aria-hidden="true" /></span>
+                <span className="settings-row__copy">
+                  <span className="settings-row__label">Start with Windows</span>
+                  <span className="settings-row__hint">Keep the desk in the tray so reminders still ring after a restart.</span>
+                </span>
+                <Toggle checked={startAtLogin} label="Start with Windows" onChange={changeStartAtLogin} />
+              </div>
+            )}
+            <div className="settings-row">
+              <span className="settings-row__icon"><Lamp size={17} strokeWidth={1.4} aria-hidden="true" /></span>
+              <span className="settings-row__copy">
+                <span className="settings-row__label">Desk lamp</span>
+                <span className="settings-row__hint">Warm pool of light over the papers.</span>
+              </span>
+              <Toggle checked={lamp === 'on'} label="Desk lamp" onChange={onToggleLamp} />
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-block">
+          <h2 className="settings-block__title">DESK CONDITIONS</h2>
+          <dl className="conditions">
+            <div>
+              <dt>Today</dt>
+              <dd>{fmtBriefDate(now)}</dd>
+            </div>
+            <div>
+              <dt><MapPin size={12} aria-hidden="true" /> Weather</dt>
+              <dd>{weather.temp}°C · {weather.label} · {weather.place}</dd>
+            </div>
+            <div>
+              <dt><FileText size={12} aria-hidden="true" /> In the folder</dt>
+              <dd>{timetable.fileName}</dd>
+            </div>
+            <div>
+              <dt>On the clipboard</dt>
+              <dd>{tasks.filter((task) => !task.done).length} open · {tasks.filter((task) => task.done).length} filed</dd>
+            </div>
+            {shellInfo && (
+              <div>
+                <dt>Reminders</dt>
+                <dd>
+                  {shellInfo.pausedUntil
+                    ? 'paused until ' + new Date(shellInfo.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : (shellInfo.scheduled || 0) + ' armed'}
+                </dd>
+              </div>
+            )}
+          </dl>
+
+          <div className="settings-note">
+            <ShieldCheck size={18} strokeWidth={1.3} aria-hidden="true" />
+            <p>Everything on this desk is kept on this device. No accounts, no cloud, no post.</p>
+          </div>
+
+          <button type="button" className="settings-reset" onClick={onReset}>
+            <Trash2 size={14} aria-hidden="true" /> Empty the desk
+          </button>
+          <p className="settings-reset__hint">Wipes every task, step, note, calendar entry, exam, event and the filed PDF. The desk starts blank.</p>
+
+          {canMoveFiles() && (
+            <div className="settings-backup">
+              <div className="settings-backup__row">
+                <button type="button" className="settings-reset settings-reset--quiet" onClick={runExport} disabled={backup.busy}>
+                  <Download size={14} aria-hidden="true" /> Save a copy
+                </button>
+                <button type="button" className="settings-reset settings-reset--quiet" onClick={runImport} disabled={backup.busy}>
+                  <Upload size={14} aria-hidden="true" /> Restore a copy
+                </button>
+              </div>
+              <p className="settings-reset__hint">
+                One JSON file holding every task, note, calendar entry and setting. A rolling
+                copy of the last good data.json is kept at each launch.
+              </p>
+              {backup.message && <p className="settings-reset__hint" role="status">{backup.message}</p>}
+            </div>
+          )}
+
+          <button type="button" className="settings-reset settings-reset--quiet" onClick={openLog}>
+            <ScrollText size={14} aria-hidden="true" /> Open the reminder log
+          </button>
+          <p className="settings-reset__hint">Every alarm that was armed or fired is written beside the data file.</p>
+        </div>
+      </div>
+
+      <div className="settings-notes">
+        <article className="settings-card">
+          <span className="settings-card__num">I</span>
+          <ClipboardList size={54} strokeWidth={0.75} className="settings-card__icon" aria-hidden="true" />
+          <h3>The clipboard</h3>
+          <p>Lines are filed by the day they are due. Tick a box and the case is stamped solved.</p>
+        </article>
+        <article className="settings-card">
+          <span className="settings-card__num">II</span>
+          <FolderOpen size={54} strokeWidth={0.75} className="settings-card__icon" aria-hidden="true" />
+          <h3>The folder</h3>
+          <p>Drop a timetable PDF on the manila folder. The pages are kept as paper — zoom in, page through, and the file never leaves the device.</p>
+        </article>
+        <article className="settings-card">
+          <span className="settings-card__num">III</span>
+          <Timer size={54} strokeWidth={0.75} className="settings-card__icon" aria-hidden="true" />
+          <h3>The timekeeper</h3>
+          <p>The dial starts or pauses. The brass plate beside it shows the stopwatch and the countdown timer — click either line to set or reset it.</p>
+        </article>
+      </div>
+
+      <footer className="settings-foot">
+        <span className="settings-foot__rule" aria-hidden="true" />
+        <p className="hand">A cleared desk hides nothing. Begin with one line.</p>
+      </footer>
+    </section>
+  )
+}
