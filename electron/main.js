@@ -439,6 +439,19 @@ function createWindow() {
   win.on('maximize', () => send({ type: 'window:maximized', value: true }))
   win.on('unmaximize', () => send({ type: 'window:maximized', value: false }))
 
+  // The desk's room tone belongs to a window the reader can see. Minimising or
+  // hiding to the tray tells the renderer to stop it; showing or restoring
+  // tells it to pick the room back up.
+  win.on('hide', () => send({ type: 'window:visible', value: false }))
+  win.on('minimize', () => send({ type: 'window:visible', value: false }))
+  win.on('show', () => send({ type: 'window:visible', value: true }))
+  win.on('restore', () => send({ type: 'window:visible', value: true }))
+  // Settle the renderer's first state even if it finished loading after the
+  // window's own show event.
+  win.webContents.on('did-finish-load', () => {
+    send({ type: 'window:visible', value: win.isVisible() && !win.isMinimized() })
+  })
+
   // Every road back to the desk goes through one of these: a hidden window is
   // shown again, or a minimised one is restored straight from the taskbar (which
   // never calls showWindow). The cover is replayed for both.

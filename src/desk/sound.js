@@ -34,7 +34,7 @@ function context() {
       const AudioCtor = window.AudioContext || window.webkitAudioContext
       if (AudioCtor) audioCtx = new AudioCtor()
     }
-    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume()
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})
     return audioCtx
   } catch (error) {
     return null
@@ -207,7 +207,6 @@ export function lampSwitch(enabled = true, on = true) {
 // are built when the weather changes and torn down when the sound is turned
 // off, so the ambience never becomes a thing the reader has to manage.
 let ambience = null
-let ambienceKind = null
 let thunderTimer = 0
 
 function loopingNoise(ctx, seconds = 2.5) {
@@ -240,18 +239,17 @@ function loopingBrown(ctx, seconds = 3) {
   return source
 }
 
-function ambienceGain(ctx, level, fade = 2) {
+function ambienceGain(ctx, level) {
   const gain = ctx.createGain()
   const now = ctx.currentTime
   gain.gain.setValueAtTime(0.0001, now)
-  gain.gain.linearRampToValueAtTime(Math.max(0.0001, level), now + fade)
+  gain.gain.linearRampToValueAtTime(Math.max(0.0001, level), now + 2)
   return gain
 }
 
 // The shared renderer: shape a looping source through a filter chain, fade it
 // in on the master, start it, and report every node that must later be stopped.
-function startLayer(ctx, master, build) {
-  const { source, filters, level, extra = [] } = build()
+function startLayer(ctx, master, { source, filters = [], level, extra = [] }) {
   let tail = source
   for (const filter of filters) {
     tail.connect(filter)
@@ -261,10 +259,8 @@ function startLayer(ctx, master, build) {
   tail.connect(gain)
   gain.connect(master)
   source.start()
-  for (const node of extra) {
-    if (node.start) node.start()
-  }
-  return [source, ...extra.filter((node) => node.start)]
+  for (const node of extra) node.start()
+  return [source, ...extra]
 }
 
 function rainLayer(ctx, master, level) {
@@ -276,7 +272,7 @@ function rainLayer(ctx, master, level) {
   const low = ctx.createBiquadFilter()
   low.type = 'lowpass'
   low.frequency.value = 6800
-  return startLayer(ctx, master, () => ({ source, filters: [high, low], level }))
+  return startLayer(ctx, master, { source, filters: [high, low], level })
 }
 
 function windLayer(ctx, master, level) {
@@ -292,7 +288,7 @@ function windLayer(ctx, master, level) {
   slowAmp.gain.value = 210
   slow.connect(slowAmp)
   slowAmp.connect(band.frequency)
-  return startLayer(ctx, master, () => ({ source, filters: [band], level, extra: [slow] }))
+  return startLayer(ctx, master, { source, filters: [band], level, extra: [slow] })
 }
 
 function roomLayer(ctx, master) {
@@ -301,7 +297,7 @@ function roomLayer(ctx, master) {
   low.type = 'lowpass'
   low.frequency.value = 240
   low.Q.value = 0.5
-  return startLayer(ctx, master, () => ({ source, filters: [low], level: AMBIENCE_LEVELS.room }))
+  return startLayer(ctx, master, { source, filters: [low], level: AMBIENCE_LEVELS.room })
 }
 
 // A storm's far thunder: a decaying rumble under the rain, never close enough
@@ -352,7 +348,6 @@ function stopAmbience() {
   thunderTimer = 0
   const current = ambience
   ambience = null
-  ambienceKind = null
   if (!current) return
   const { ctx, master, sources } = current
   try {
@@ -363,12 +358,15 @@ function stopAmbience() {
   } catch (error) {
     /* the graph is already gone */
   }
-  window.setTimeout(() => {
-    for (const source of sources) {
-      try { source.stop() } catch (error) { /* already stopped */ }
+  // Schedule the teardown on the audio clock instead of a JS timer: a hidden
+  // Electron window throttles timers, which would leave the noise loops alive.
+  // Once the sources stop and the master is no longer referenced by `ambience`,
+  // the whole graph is unreachable and collected.
+  for (const source of sources) {
+    try { source.stop(ctx.currentTime + 0.34) } catch (error) {
+      try { source.stop() } catch (inner) { /* already stopped */ }
     }
-    try { master.disconnect() } catch (error) { /* already gone */ }
-  }, 340)
+  }
 }
 
 // Start the room for a given sky. Calling it again with the same kind is a
@@ -378,7 +376,7 @@ export function setAmbience(kind = 'cloud', enabled = true) {
     stopAmbience()
     return
   }
-  if (ambience && ambienceKind === kind) return
+  if (ambience?.kind === kind) return
   const ctx = context()
   if (!ctx) return
   stopAmbience()
@@ -405,8 +403,7 @@ export function setAmbience(kind = 'cloud', enabled = true) {
       sources.push(...windLayer(ctx, master, AMBIENCE_LEVELS.gust))
     }
 
-    ambience = { ctx, master, sources }
-    ambienceKind = kind
+    ambience = { ctx, master, sources, kind }
   } catch (error) {
     stopAmbience()
   }

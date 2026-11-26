@@ -22,7 +22,8 @@ build. Everything stays on the machine — no accounts, no telemetry, no CDN.
 - **Timekeeper** — stopwatch and countdown timer on the brass plate.
 - **Sound** — synthesized paper, the folio and the lamp switch, the
   timekeeper's tick and chime, and weather ambience: rain on the glass, wind,
-  far thunder and a low room tone. All generated locally, with no audio files.
+  far thunder and a low room tone. All generated locally, with no audio files;
+  the room tone pauses when the window is minimised or hidden in the tray.
 - **Weather strip** — current conditions and place in the top bar, cached for
   offline use.
 - **The window behind the desk** — a stadium at dusk whose glass follows the

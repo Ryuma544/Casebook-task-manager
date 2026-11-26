@@ -103,7 +103,7 @@ export default function SettingsView({
 
   const rows = [
     { key: 'notifications', label: 'Reminders', hint: 'Toll the small bell when a line falls due.', Icon: Bell },
-    { key: 'sound', label: 'Paper sounds', hint: 'A quiet rustle when papers are moved.', Icon: Volume2 },
+    { key: 'sound', label: 'Desk sounds', hint: 'Paper, the lamp switch and the room\u2019s quiet ambience.', Icon: Volume2 },
     { key: 'hour12', label: '12-hour clock', hint: 'Show 4:00 PM rather than 16:00.', Icon: Clock },
     { key: 'showCompleted', label: 'Keep finished lines', hint: 'Leave completed tasks visible on the clipboard.', Icon: ListChecks }
   ]

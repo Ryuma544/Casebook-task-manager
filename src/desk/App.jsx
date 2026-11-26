@@ -326,6 +326,9 @@ export default function App() {
   const [expandedSection, setExpandedSection] = useState(null)
   const [folioOpen, setFolioOpen] = useState(false)
   const [roomPanel, setRoomPanel] = useState(null)
+  // The window starts visible; main and the Page Visibility API both report
+  // when it is minimised or hidden in the tray.
+  const [windowVisible, setWindowVisible] = useState(true)
   // The line a clicked reminder opened, and lines that fell due while closed.
   const [focusTask, setFocusTask] = useState(null)
   const [missed, setMissed] = useState([])
@@ -344,12 +347,27 @@ export default function App() {
   useEffect(() => { saveScheduleEvents(scheduleEvents) }, [scheduleEvents])
 
   // The room's ambience follows the sky: rain on the glass, wind at the
-  // window and, now and then, far thunder. It stays silent when sounds are off.
+  // window and, now and then, far thunder. It stays silent when sounds are off
+  // and pauses whenever the window is minimised or hidden in the tray.
   useEffect(() => {
-    setAmbience(weather.kind, prefs.sound)
-  }, [weather.kind, prefs.sound])
+    setAmbience(weather.kind, prefs.sound && windowVisible)
+  }, [weather.kind, prefs.sound, windowVisible])
 
   useEffect(() => () => { setAmbience('', false) }, [])
+
+  useEffect(() => {
+    const off = window.taskBridge?.onAction?.((payload) => {
+      if (payload?.type === 'window:visible') setWindowVisible(Boolean(payload.value))
+    })
+    // Also covers a background browser tab during development, and any platform
+    // where the window manager does not announce a minimise to the main process.
+    const onVisibility = () => setWindowVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      if (typeof off === 'function') off()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   // A notification's buttons act in the main process, which then asks the desk
   // to pick the new state up from the file it just wrote. A click on the toast
