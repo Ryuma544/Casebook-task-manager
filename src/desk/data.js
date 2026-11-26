@@ -297,7 +297,7 @@ function write(key, value) {
 
 export const DEFAULT_PREFS = {
   notifications: true,
-  sound: false,
+  sound: true,
   hour12: false,
   showCompleted: true,
   notesLines: true
