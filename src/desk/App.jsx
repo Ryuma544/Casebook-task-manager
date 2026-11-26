@@ -11,7 +11,7 @@ import SettingsView from './components/SettingsView.jsx'
 import DeskProps from './components/DeskProps.jsx'
 import TriFoldFolio from './components/TriFoldFolio.jsx'
 import DeskScene from './components/DeskScene.jsx'
-import { click } from './sound.js'
+import { click, lampSwitch, setAmbience } from './sound.js'
 import { rollOverTask } from '../model.js'
 import { repeatFromChoice } from './repeat-choice.js'
 import Stopwatch from './components/Stopwatch.jsx'
@@ -342,6 +342,14 @@ export default function App() {
   useEffect(() => { saveEvents(events) }, [events])
   useEffect(() => { saveExams(exams) }, [exams])
   useEffect(() => { saveScheduleEvents(scheduleEvents) }, [scheduleEvents])
+
+  // The room's ambience follows the sky: rain on the glass, wind at the
+  // window and, now and then, far thunder. It stays silent when sounds are off.
+  useEffect(() => {
+    setAmbience(weather.kind, prefs.sound)
+  }, [weather.kind, prefs.sound])
+
+  useEffect(() => () => { setAmbience('', false) }, [])
 
   // A notification's buttons act in the main process, which then asks the desk
   // to pick the new state up from the file it just wrote. A click on the toast
@@ -783,6 +791,12 @@ export default function App() {
     setScheduleEvents((items) => items.filter((event) => event.id !== id))
   }
 
+  const toggleLamp = useCallback(() => {
+    const next = lamp === 'on' ? 'off' : 'on'
+    lampSwitch(prefs.sound, next === 'on')
+    setLamp(next)
+  }, [lamp, prefs.sound])
+
   const updatePrefs = (patch) => {
     setPrefs((current) => ({ ...current, ...patch }))
     if (patch.sound) click(true)
@@ -922,7 +936,7 @@ export default function App() {
           tasks={tasks}
           now={now}
           lamp={lamp}
-          onToggleLamp={(on) => setLamp(on ? 'on' : 'off')}
+          onToggleLamp={(on) => { lampSwitch(prefs.sound, on); setLamp(on ? 'on' : 'off') }}
           onReset={resetTheDesk}
         />
       )
@@ -988,7 +1002,7 @@ export default function App() {
   return (
     <div className={'desk view-' + view + (expandedSection ? ' is-section-open' : '')} ref={deskRef}>
       <DeskScene
-        onToggleLamp={() => setLamp((v) => (v === 'on' ? 'off' : 'on'))}
+        onToggleLamp={toggleLamp}
         lampOn={lamp === 'on'}
         active={view === 'room' && !roomPanel}
         notes={notes}
@@ -1048,7 +1062,6 @@ export default function App() {
         onOpenNotes={() => switchView('notes')}
         sound={prefs.sound}
         folioOpen={folioOpen}
-        floating={view === 'dashboard' && folioOpen}
       />
 
       {focusTask && (
@@ -1085,7 +1098,7 @@ export default function App() {
         <div className="room-hud">
           <p className="room-hud__hint">Drag to look around · touch the lamp, the folio, the watch or the notes</p>
           <div className="room-hud__actions" role="group" aria-label="Desk objects">
-            <button type="button" onClick={() => setLamp((value) => (value === 'on' ? 'off' : 'on'))}>
+            <button type="button" onClick={toggleLamp}>
               {lamp === 'on' ? 'Lamp off' : 'Lamp on'}
             </button>
             <button type="button" onClick={openFolioFromRoom}>Open casebook</button>

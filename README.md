@@ -20,6 +20,9 @@ build. Everything stays on the machine — no accounts, no telemetry, no CDN.
   page-through and zoom; separate panels for major exams and an event
   timetable. The desk starts empty; you file your own file.
 - **Timekeeper** — stopwatch and countdown timer on the brass plate.
+- **Sound** — synthesized paper, the folio and the lamp switch, the
+  timekeeper's tick and chime, and weather ambience: rain on the glass, wind,
+  far thunder and a low room tone. All generated locally, with no audio files.
 - **Weather strip** — current conditions and place in the top bar, cached for
   offline use.
 - **The window behind the desk** — a stadium at dusk whose glass follows the
@@ -107,7 +110,7 @@ src/desk/desk.css              design tokens and all desk styles
 src/desk/sky.js                sunrise/sunset, daylight, season, sun placement
 src/desk/backup.js             export and restore the whole desk
 src/desk/repeat-choice.js      repeat presets and their mapping to rules
-src/desk/sound.js              the timekeeper chime
+src/desk/sound.js              desk sounds and room ambience (WebAudio, no files)
 src/desk/components/           top bar, task manager, calendar, folder, notes,
                                settings, stopwatch, cover, desk scene, alerts
 src/dates.js                   date formatting and local-time helpers

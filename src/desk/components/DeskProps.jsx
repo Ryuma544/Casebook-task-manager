@@ -50,7 +50,7 @@ function StickyNote({ note, delay, className, onOpen }) {
   )
 }
 
-export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen = false, floating = false }) {
+export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen = false }) {
   const propsRef = useRef(null)
   const { contextSafe } = useGSAP({ scope: propsRef })
 
@@ -72,7 +72,7 @@ export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen 
     <div className="desk-props" ref={propsRef} aria-label="Desk objects">
       {left && (
         <div
-          className={'prop-slot prop-slot--sticky-left' + (floating ? ' is-floating' : '')}
+          className="prop-slot prop-slot--sticky-left"
           onPointerEnter={(event) => lift(event, true)}
           onPointerLeave={(event) => lift(event, false)}
         >
@@ -81,7 +81,7 @@ export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen 
       )}
       {right && (
         <div
-          className={'prop-slot prop-slot--sticky-right' + (floating ? ' is-floating' : '')}
+          className="prop-slot prop-slot--sticky-right"
           onPointerEnter={(event) => lift(event, true)}
           onPointerLeave={(event) => lift(event, false)}
         >
