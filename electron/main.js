@@ -446,11 +446,6 @@ function createWindow() {
   win.on('minimize', () => send({ type: 'window:visible', value: false }))
   win.on('show', () => send({ type: 'window:visible', value: true }))
   win.on('restore', () => send({ type: 'window:visible', value: true }))
-  // Settle the renderer's first state even if it finished loading after the
-  // window's own show event.
-  win.webContents.on('did-finish-load', () => {
-    send({ type: 'window:visible', value: win.isVisible() && !win.isMinimized() })
-  })
 
   // Every road back to the desk goes through one of these: a hidden window is
   // shown again, or a minimised one is restored straight from the taskbar (which

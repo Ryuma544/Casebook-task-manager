@@ -353,19 +353,15 @@ export default function App() {
     setAmbience(weather.kind, prefs.sound && windowVisible)
   }, [weather.kind, prefs.sound, windowVisible])
 
-  useEffect(() => () => { setAmbience('', false) }, [])
-
+  // The shell is the only visibility signal: it reports hide, minimise, show
+  // and restore (plus the state after load), so there is no Page Visibility
+  // event that can race those and rebuild the ambience while the window is up.
   useEffect(() => {
     const off = window.taskBridge?.onAction?.((payload) => {
       if (payload?.type === 'window:visible') setWindowVisible(Boolean(payload.value))
     })
-    // Also covers a background browser tab during development, and any platform
-    // where the window manager does not announce a minimise to the main process.
-    const onVisibility = () => setWindowVisible(document.visibilityState !== 'hidden')
-    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       if (typeof off === 'function') off()
-      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
 
