@@ -317,7 +317,6 @@ function withoutDemoSeeds(tasks, events) {
 }
 
 export function loadDesk() {
-  const now = Date.now()
   const bridgedTasks = tasksFromBridge()
   const storedTasks = bridgedTasks == null ? read(KEY.tasks, null) : bridgedTasks
   const storedNotes = read(KEY.notes, null)
@@ -401,7 +400,7 @@ export function savePrefs(prefs) {
 
 export function saveTimetable(timetable) {
   // Rendered page images live in memory only: they are far too large for
-  // localStorage and are re-rendered from IndexedDB on the next launch.
+  // localStorage and are re-rendered from the filed PDF's bytes on the next launch.
   const { pages, ...stored } = timetable || {}
   write(KEY.timetable, stored)
 }
@@ -524,15 +523,18 @@ async function renderPdfPages(pdf, limit = MAX_TIMETABLE_PAGES) {
   return pages
 }
 
-// Re-render the original pages of an already-filed PDF (kept in IndexedDB).
+// Re-render the original pages of an already-filed PDF (kept in the app's pdfs folder).
 export async function renderPdfPagesFromSource(input, limit = MAX_TIMETABLE_PAGES) {
   const pdfjs = await getPdfjs()
   const data = input instanceof Uint8Array ? input : new Uint8Array(input)
-  const pdf = await pdfjs.getDocument({ data }).promise
+  // pdf.js 6 dropped PDFDocumentProxy.destroy(); the loading task owns the
+  // transport, so destroying that is what releases the document and its worker.
+  const task = pdfjs.getDocument({ data })
+  const pdf = await task.promise
   try {
     return await renderPdfPages(pdf, limit)
   } finally {
-    await pdf.destroy()
+    await task.destroy()
   }
 }
 
@@ -544,12 +546,13 @@ export async function prepareTimetablePdf(file) {
   const pdfjs = await getPdfjs()
   // pdf.js hands the data to its worker and detaches the buffer, so it is
   // given a copy and the original is kept for drawing the pages afterwards.
-  const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise
+  const task = pdfjs.getDocument({ data: bytes.slice() })
+  const pdf = await task.promise
   let pageCount = 0
   try {
     pageCount = pdf.numPages
   } finally {
-    await pdf.destroy()
+    await task.destroy()
   }
   const pageLabel = pageCount + (pageCount === 1 ? ' page' : ' pages')
   return {

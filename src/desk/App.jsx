@@ -460,7 +460,6 @@ export default function App() {
   // deadline: the folder shows an answer instead of "Fetching the filed pages…"
   // for the rest of the session.
   useEffect(() => {
-    if (expandedSection !== 'timetable') return undefined
     if (!timetable || timetable.id === 'blank' || timetable.pages?.length) return undefined
     if (cacheMissed !== timetable.id) return undefined
     const id = timetable.id
@@ -499,7 +498,7 @@ export default function App() {
       }
     })()
     return () => { cancelled = true }
-  }, [timetable.id, timetable.pages?.length, expandedSection, cacheMissed])
+  }, [timetable.id, timetable.pages?.length, cacheMissed])
 
 
   useGSAP(() => {

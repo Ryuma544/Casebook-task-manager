@@ -93,6 +93,17 @@ Reminders are delivered by the running app. If it is closed when one falls due,
 the task stays untouched and appears in the catch-up strip the next time the
 desk opens.
 
+## Security
+
+The renderer is sandboxed with context isolation and no Node integration. It
+reaches the shell only through the preload bridge, and every IPC call is
+checked to come from the app's own top-level frame. Navigation and new windows
+are denied; http(s) links open in the default browser, and geolocation is the
+only permission granted. Production HTML carries a Content-Security-Policy
+that allows only local assets and the weather/geocoding hosts, and
+`npm run dist:win` additionally embeds ASAR integrity and disables the Node and
+inspector fuses in the executable.
+
 ## Project structure
 
 ```

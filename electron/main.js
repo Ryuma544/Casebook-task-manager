@@ -829,10 +829,14 @@ if (!gotLock) {
 
     // The weather dial asks the OS for a position so it can show the right
     // city. Only that permission is granted; everything else stays denied.
-    // NOTE: setPermissionRequestHandler is deprecated in Electron 45; only the
-    // permission check handler remains.
-    session.defaultSession.setPermissionCheckHandler((_contents, permission) => {
-      return permission === 'geolocation'
+    // Both handlers are required: the check handler answers queries, while the
+    // request handler is what Chromium consults when a page actually asks.
+    const locationPermission = (permission) => (
+      permission === 'geolocation' || permission === 'geolocation-approximate'
+    )
+    session.defaultSession.setPermissionCheckHandler((_contents, permission) => locationPermission(permission))
+    session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
+      callback(locationPermission(permission))
     })
 
     registerIpc()
