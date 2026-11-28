@@ -15,7 +15,7 @@ import {
 } from './reminder-ops.js'
 import { createUpdater } from './updater.js'
 import { normalizeFeedUrl } from './update-feed.js'
-import { resolveInstallId, rolloutBucket } from './install-id.js'
+import { chooseInstallId, rolloutBucket } from './install-id.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isDev = process.argv.includes('--dev')
@@ -62,10 +62,6 @@ let notifyLogPath = ''
 let testDialogPath = null
 let dataPath = ''
 let pdfDir = ''
-// The desk's notes, calendar, exams, timetable and preferences only exist in
-// the renderer's localStorage; this is the last copy it handed the shell, so a
-// rolling backup can hold the whole desk.
-let drawerCache = null
 let firstShow = true
 let lastCasebookReplay = 0
 let updater = null
@@ -241,14 +237,13 @@ function saveDrawerSnapshot(snapshot) {
   // The drawer carries a timetable summary, never PDF bytes; anything this
   // large is not a desk drawer.
   if (raw.length > 4 * 1024 * 1024) return false
-  drawerCache = JSON.parse(raw)
   try {
     fs.mkdirSync(dataDir(), { recursive: true })
     const tmp = drawerPath() + '.tmp'
     fs.writeFileSync(tmp, raw)
     fs.renameSync(tmp, drawerPath())
   } catch (error) {
-    /* the in-memory copy still covers this session */
+    /* the desk sends the whole drawer again on its next change */
   }
   return true
 }
@@ -282,7 +277,7 @@ function writeRollingBackup() {
     version: 1,
     at: Date.now(),
     data,
-    drawer: drawerCache || readDrawerFile() || {}
+    drawer: readDrawerFile() || {}
   }
   fs.mkdirSync(dataDir(), { recursive: true })
   const tmp = backupPath(0) + '.tmp'
@@ -295,11 +290,6 @@ function keepLaunchCopy() {
   try {
     if (!fs.existsSync(dataPath)) return
     JSON.parse(fs.readFileSync(dataPath, 'utf8'))
-    // The copy being rotated out is the only on-disk record of the drawer that
-    // went with the previous launch.
-    if (!drawerCache) {
-      drawerCache = readDrawerFile() || readBackupFile(backupPath(0))?.drawer || null
-    }
     for (let generation = BACKUP_GENERATIONS; generation >= 1; generation -= 1) {
       const from = backupPath(generation - 1)
       const to = backupPath(generation)
@@ -519,7 +509,7 @@ function installIdPath() {
 
 function readInstallId() {
   try {
-    return fs.readFileSync(installIdPath(), 'utf8')
+    return fs.readFileSync(installIdPath(), 'utf8').trim()
   } catch (error) {
     return ''
   }
@@ -531,22 +521,17 @@ function writeInstallId(id) {
     const tmp = installIdPath() + '.tmp'
     fs.writeFileSync(tmp, id + '\n')
     fs.renameSync(tmp, installIdPath())
-    return true
   } catch (error) {
-    return false
+    /* this session keeps the id it chose; the next launch tries again */
   }
 }
 
 function updateRolloutBucket() {
   try {
-    const data = readDataIfPresent()
-    const resolved = resolveInstallId({ data, sidecar: readInstallId() })
-    if (resolved.writeSidecar) writeInstallId(resolved.id)
-    if (resolved.writeData) {
-      data.meta = { ...(data.meta || {}), updateId: resolved.id }
-      writeData(data)
-    }
-    return rolloutBucket(resolved.id)
+    const stored = readInstallId()
+    const id = chooseInstallId(stored)
+    if (id !== stored) writeInstallId(id)
+    return rolloutBucket(id)
   } catch (error) {
     return 0
   }
@@ -712,7 +697,7 @@ function restoreBackup(generation) {
       if (current) {
         fs.writeFileSync(dataPath + '.before-restore', JSON.stringify({
           app: 'casebook', version: 1, at: Date.now(), data: current,
-          drawer: drawerCache || readDrawerFile() || {}
+          drawer: readDrawerFile() || {}
         }))
       }
     }
