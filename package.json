@@ -24,6 +24,8 @@
     "verify:settings": "node scripts/verify-settings.mjs",
     "verify:updates": "node scripts/verify-updates.mjs",
     "verify:packaged-updates": "node scripts/verify-packaged-updates.mjs",
+    "measure:idle": "node scripts/measure-idle.mjs",
+    "rehearse:installer": "node scripts/rehearse-installer.mjs",
     "notices": "node scripts/third-party-notices.mjs"
   },
   "dependencies": {

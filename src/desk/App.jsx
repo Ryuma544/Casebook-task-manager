@@ -406,6 +406,14 @@ export default function App() {
   useEffect(() => {
     const off = window.taskBridge?.onAction?.((payload) => {
       if (payload?.type === 'window:visible') setWindowVisible(Boolean(payload.value))
+      // The Windows-wide quick-capture shortcut lands on the task composer.
+      if (payload?.type === 'quick-add') {
+        setRoomPanel(null)
+        setPrevious(null)
+        setView('dashboard')
+        setFolioOpen(true)
+        setQuickAdd((value) => value + 1)
+      }
     })
     return () => {
       if (typeof off === 'function') off()
@@ -1072,6 +1080,7 @@ export default function App() {
         onOpenFolio={openFolioFromRoom}
         onOpenNotes={() => switchView('notes')}
         onOpenStopwatch={() => setRoomPanel((panel) => (panel === 'stopwatch' ? null : 'stopwatch'))}
+        reduceMotion={prefs.reduceMotion}
       />
       <div className="ambient-window" aria-hidden="true">
         <span className="ambient-window__glow" />

@@ -220,6 +220,35 @@ try {
     recovered ? recovered.state : 'no status')
   check('the restart button is offered', await waitFor('/Restart and install/.test(document.body.textContent)'))
 
+  // Later hides the restart for this session; Show brings it back.
+  await evaluate('[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Later")?.click()')
+  check('Later hides the restart', await waitFor(
+    '![...document.querySelectorAll("button")].some((b) => /restart and install/i.test(b.textContent))'
+  ))
+  await evaluate('[...document.querySelectorAll("button")].find((b) => /show update/i.test(b.textContent))?.click()')
+  check('Show update brings it back', await waitFor('/Restart and install/.test(document.body.textContent)'))
+
+  // Skipping 9.9.9 must still offer 9.9.10.
+  await evaluate('[...document.querySelectorAll("button")].find((b) => /skip this version/i.test(b.textContent))?.click()')
+  let skipped = null
+  for (let i = 0; i < 40; i += 1) {
+    skipped = await evaluate('window.taskBridge.updatesStatus()')
+    if (skipped?.state === 'skipped' || skipped?.state === 'error') break
+    await sleep(250)
+  }
+  check('Skip this version is remembered', skipped?.state === 'skipped', skipped?.state || '')
+  manifest.version = '9.9.10'
+  await evaluate('[...document.querySelectorAll("button")].find((b) => /check for updates/i.test(b.textContent))?.click()')
+  let newer = null
+  for (let i = 0; i < 60; i += 1) {
+    newer = await evaluate('window.taskBridge.updatesStatus()')
+    if (newer?.state === 'ready' || newer?.state === 'error') break
+    await sleep(250)
+  }
+  check('a newer release overrides the skip', newer?.state === 'ready' && newer?.latest === '9.9.10',
+    newer ? newer.state + ' ' + (newer.latest || '') : 'no status')
+  check('the newer release offers the restart', await waitFor('/Restart and install/.test(document.body.textContent)'))
+
   fs.rmSync(stubLog, { force: true })
   // The window closes as the installer is spawned, so the click itself may
   // never answer; wait for the process's side effects instead.
@@ -246,6 +275,14 @@ try {
     await sleep(250)
   }
   check('the app quit for the installer', exited, 'exitCode=' + app.exitCode)
+
+  const snapshotRoot = path.join(tempDir, 'pre-update')
+  let snapshots = []
+  try { snapshots = fs.readdirSync(snapshotRoot) } catch (error) { /* reported below */ }
+  const snapshotDir = snapshots.length ? path.join(snapshotRoot, snapshots[0]) : ''
+  check('the desk was snapshotted before install',
+    Boolean(snapshotDir) && fs.existsSync(path.join(snapshotDir, 'snapshot.json')),
+    snapshotDir || 'no snapshot')
 
   const failures = results.filter((item) => !item.ok)
   console.log('\n' + (results.length - failures.length) + '/' + results.length + ' checks passed')

@@ -17,7 +17,7 @@ import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
-import { compareVersions, normalizeFeedUrl, parseManifest } from './update-feed.js'
+import { compareVersions, inRollout, normalizeFeedUrl, parseManifest } from './update-feed.js'
 
 const CHECK_TIMEOUT = 20000
 const DOWNLOAD_TIMEOUT = 30 * 60000
@@ -27,13 +27,17 @@ function shortError(error) {
   return text.slice(0, 300)
 }
 
-export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus = () => {}, onReady = () => {} }) {
+export function createUpdater({
+  feedUrl, downloadDir, channel = 'stable', rolloutBucket = 0,
+  isSkipped = () => false, log = () => {}, onStatus = () => {}, onReady = () => {}
+}) {
   const feed = normalizeFeedUrl(feedUrl)
   let state = {
     state: feed ? 'idle' : 'unconfigured',
     version: app.getVersion(),
     feed: feed || '',
     latest: null,
+    notes: '',
     progress: 0,
     installerPath: '',
     error: ''
@@ -114,6 +118,7 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
       state: 'ready',
       progress: 100,
       latest: manifest.version,
+      notes: manifest.notes,
       installerPath: finalPath
     })
     log('[update] downloaded ' + manifest.version + ' to ' + finalPath +
@@ -131,7 +136,18 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
       publish({ state: 'checking', error: '' })
       const manifest = await fetchManifest()
       if (compareVersions(manifest.version, app.getVersion()) <= 0) {
-        return publish({ state: 'idle', latest: manifest.version, progress: 0 })
+        return publish({ state: 'idle', latest: manifest.version, progress: 0, notes: '' })
+      }
+      if (manifest.channel && manifest.channel !== channel) {
+        log('[update] ' + manifest.version + ' is on the ' + manifest.channel + ' channel; this build follows ' + channel)
+        return publish({ state: 'idle', latest: manifest.version, progress: 0, notes: '' })
+      }
+      if (!inRollout(manifest.rollout, rolloutBucket)) {
+        log('[update] ' + manifest.version + ' is staged and not yet offered to this install')
+        return publish({ state: 'idle', latest: manifest.version, progress: 0, notes: '' })
+      }
+      if (isSkipped(manifest.version)) {
+        return publish({ state: 'skipped', latest: manifest.version, progress: 0, notes: '' })
       }
       return await download(manifest)
     } catch (error) {
@@ -141,6 +157,11 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
     } finally {
       busy = false
     }
+  }
+
+  function skip() {
+    if (!state.latest) return snapshot()
+    return publish({ state: 'skipped', progress: 0, installerPath: '', error: '' })
   }
 
   function install() {
@@ -167,6 +188,7 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
   return {
     check,
     install,
+    skip,
     snapshot,
     get configured() { return Boolean(feed) }
   }

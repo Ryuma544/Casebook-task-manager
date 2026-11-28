@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld('taskBridge', {
   updatesStatus: () => ipcRenderer.invoke('updates:status'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
+  skipUpdate: () => ipcRenderer.invoke('updates:skip'),
+  diagnostics: () => ipcRenderer.invoke('app:diagnostics'),
+  backups: () => ipcRenderer.invoke('data:backups'),
+  restoreBackup: (generation) => ipcRenderer.invoke('data:restoreBackup', generation),
   saveFile: (options) => ipcRenderer.invoke('file:save', options),
   pickFile: () => ipcRenderer.invoke('file:pick'),
   // Present only when main appends the switch to this frame's argv, which it

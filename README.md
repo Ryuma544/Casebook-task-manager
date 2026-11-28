@@ -29,10 +29,12 @@ build. Everything stays on the machine — no accounts, no telemetry, no CDN.
 - **The window behind the desk** — a stadium at dusk whose glass follows the
   real daylight: sunrise and sunset for your latitude, the current season, the
   weather (clear, cloud, rain, storm) and a sun or moon that travels the pane.
+- **Quick capture** — `Ctrl+Alt+C` anywhere in Windows brings the desk forward
+  with the new-task composer open.
 - **Settings** — reminders, sound and room ambience, location use, reduced
   motion, the clock, completed tasks, the desk lamp, desk conditions, start at
-  login, backup and restore, the reminder log, automatic updates, and "empty
-  the desk".
+  login, backup and restore (including the three rolling copies), the reminder
+  log, diagnostics, automatic updates (later/skip), and "empty the desk".
 
 ## Requirements
 
@@ -78,6 +80,8 @@ npm run build && npm run verify:settings   # location, motion, ambience switches
 npm run build && npm run verify:updates    # auto check, hash refusal, stub install
 CASEBOOK_UPDATE_URL=http://127.0.0.1:9455/ npm run dist:win
 npm run verify:packaged-updates           # packaged app, baked feed, stub install
+npm run measure:idle                      # 10-second renderer CPU/heap sample
+CASEBOOK_INSTALL_REHEARSAL=1 npm run rehearse:installer  # real NSIS, clean VM
 ```
 
 `verify:desktop` launches the built app against a throwaway data folder and
@@ -156,11 +160,18 @@ passes the repository secret `CASEBOOK_UPDATE_URL` and attaches all three.
 A packaged app checks 30 seconds after launch and every six hours, downloads in
 the background, and only offers "Restart and install" once the bytes match the
 manifest hash. Nothing installs silently. The **Install updates automatically**
-switch stops the background checks; a manual check still works. Without a feed
-URL the build reports "no update feed configured".
+switch stops the background checks; a manual check still works. Ready updates
+can be put off for the session or skipped until a newer version appears. Before
+the installer runs, the data file and its rolling copies are snapshotted under
+`pre-update/` in the Casebook folder. Without a feed URL the build reports "no
+update feed configured".
 
-Updates should not be considered trustworthy until the installer is signed; an
-unsigned update is only as good as the HTTPS feed that served it.
+The release channel is baked in with `CASEBOOK_UPDATE_CHANNEL` (default
+`stable`); a manifest may name a channel and only matching builds accept it.
+`CASEBOOK_ROLLOUT=25` on the manifest stamps a staged percentage, and each
+install has a stable bucket in its data file so the offer does not flip on and
+off. Updates should not be considered trustworthy until the installer is
+signed; an unsigned update is only as good as the HTTPS feed that served it.
 
 ### Code signing
 
@@ -168,7 +179,9 @@ The installer is unsigned unless a certificate is configured. `electron-builder`
 reads `CSC_LINK` (a base64 PFX or a path to one) and `CSC_KEY_PASSWORD` from the
 environment; the installer job passes the repository secrets of the same names.
 Without them the build still succeeds and Windows SmartScreen warns on first
-run. The `afterPack` hook hardens the executable before signing, so the
+run. When `CSC_LINK` is set, the workflow checks every built executable with
+`Get-AuthenticodeSignature` and fails the release if any signature is not
+valid. The `afterPack` hook hardens the executable before signing, so the
 signature covers the final binary.
 
 ## Licences
@@ -210,7 +223,10 @@ scripts/patch-nsis.mjs         NSIS folder-path workaround
 scripts/verify-desktop.mjs     end-to-end desktop check, including PDF filing
 scripts/verify-settings.mjs    location, reduced-motion and ambience switches
 scripts/verify-updates.mjs     automatic update against a loopback feed
-scripts/write-update-config.mjs  bakes CASEBOOK_UPDATE_URL into dist
+scripts/verify-packaged-updates.mjs  baked feed and install in the built app
+scripts/measure-idle.mjs       renderer CPU and heap sample
+scripts/rehearse-installer.mjs real NSIS install/uninstall in a clean VM
+scripts/write-update-config.mjs  bakes feed URL and channel into dist
 scripts/make-update-manifest.mjs writes release/latest.json
 scripts/pdf-fixture.mjs        generated one-page PDF for that check
 scripts/third-party-notices.mjs  regenerates THIRD_PARTY_NOTICES.md
@@ -232,6 +248,8 @@ build/icon.png, build/icon.ico app icons
   `CASEBOOK_UPDATE_URL`; this source tree has no feed and no published releases.
 - An update is not installed until the reader presses "Restart and install" (or
   chooses it from the tray), so a downloaded update can wait indefinitely.
+- The real NSIS replacement still needs a clean Windows VM; `verify:packaged-updates`
+  proves the baked feed, launch flags and clean quit with a stub installer.
 
 ## Licence
 

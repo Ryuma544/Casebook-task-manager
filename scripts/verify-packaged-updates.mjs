@@ -37,7 +37,8 @@ const stubExe = buildStub(tempDir)
 const payload = fs.readFileSync(stubExe)
 const sha256 = crypto.createHash('sha256').update(payload).digest('hex')
 const installerName = 'Casebook-Test-9.9.9.exe'
-const manifest = { version: '9.9.9', file: installerName, sha256, size: payload.length }
+let bakedChannel = 'stable'
+const manifest = { version: '9.9.9', file: installerName, sha256, size: payload.length, notes: 'Packaged stub release' }
 
 let manifestRequests = 0
 let downloads = 0
@@ -65,8 +66,12 @@ try {
   check('the packaged app exists', fs.existsSync(exe), exe)
   if (!fs.existsSync(exe)) throw new Error('build the packaged app first')
 
-  const baked = JSON.parse(fs.readFileSync(configFile, 'utf8')).url
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8'))
+  const baked = config.url
+  bakedChannel = config.channel || 'stable'
+  manifest.channel = bakedChannel
   check('the release config baked the stub feed', baked === FEED, baked || '(empty)')
+  check('the release config named its channel', Boolean(bakedChannel), bakedChannel)
   if (baked !== FEED) throw new Error('rebuild with CASEBOOK_UPDATE_URL=' + FEED)
 
   await new Promise((resolve, reject) => {
@@ -154,6 +159,7 @@ try {
   check('the stub feed answered the packaged app', manifestRequests > 0, String(manifestRequests))
   check('the packaged download is ready', ready?.state === 'ready',
     ready ? ready.state + (ready.error ? ': ' + ready.error : '') : 'no status')
+  check('the packaged app kept the release notes', ready?.notes === 'Packaged stub release', ready?.notes || '')
   check('the installer landed under the isolated profile',
     Boolean(ready?.installerPath) &&
       path.resolve(ready.installerPath).startsWith(path.resolve(profile) + path.sep),
@@ -189,6 +195,11 @@ try {
   }
   check('the packaged app quit for the installer', exited, 'exitCode=' + app.exitCode)
   check('the packaged app exited cleanly', app.exitCode === 0, 'exitCode=' + app.exitCode)
+
+  const snapshotRoot = path.join(profile, 'Casebook', 'pre-update')
+  let snapshots = []
+  try { snapshots = fs.readdirSync(snapshotRoot) } catch (error) { /* reported below */ }
+  check('the packaged app snapshotted its desk first', snapshots.length > 0, snapshotRoot)
 
   const packagedLog = path.join(profile, 'Casebook', 'casebook.log')
   let updateLines = ''

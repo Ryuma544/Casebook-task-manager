@@ -2,9 +2,10 @@
 // reminders fire with the window closed. Data is one JSON document in
 // userData, written atomically; PDFs are separate files.
 
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, screen, session, powerMonitor } from 'electron'
+import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, screen, session, powerMonitor, globalShortcut, clipboard } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { buildSchedule, missedTasks, MAX_SCHEDULED } from '../src/reminders/plan.js'
@@ -392,11 +393,18 @@ function applyAction(action, taskId) {
    Updates
    -------------------------------------------------------------------------- */
 
-// A packaged build reads the feed its release was built with; a development
-// run may point at a local feed through the environment.
-function readUpdateFeed() {
+function normalizeUpdateChannel(value) {
+  const channel = String(value || 'stable').trim().toLowerCase()
+  return /^[a-z0-9-]{1,32}$/.test(channel) ? channel : 'stable'
+}
+
+// A packaged build reads the feed and channel its release was built with; a
+// development run may point at a local feed through the environment.
+function readUpdateConfig() {
   const fromEnv = normalizeFeedUrl(process.env.CASEBOOK_UPDATE_URL)
-  if (fromEnv) return fromEnv
+  if (fromEnv) {
+    return { url: fromEnv, channel: normalizeUpdateChannel(process.env.CASEBOOK_UPDATE_CHANNEL) }
+  }
   // Written into dist by scripts/write-update-config.mjs at release time and
   // packaged inside app.asar with the rest of the renderer.
   const candidates = [
@@ -406,13 +414,31 @@ function readUpdateFeed() {
   for (const file of candidates) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-      const url = normalizeFeedUrl(parsed?.url)
-      if (url) return url
+      return {
+        url: normalizeFeedUrl(parsed?.url),
+        channel: normalizeUpdateChannel(parsed?.channel)
+      }
     } catch (error) {
       /* no feed configured is a normal state */
     }
   }
-  return null
+  return { url: null, channel: 'stable' }
+}
+
+// A stable bucket keeps a staged rollout from changing under one install.
+function updateRolloutBucket() {
+  try {
+    const data = readData()
+    let id = data.meta?.updateId
+    if (!id) {
+      id = crypto.randomUUID()
+      data.meta = { ...(data.meta || {}), updateId: id }
+      writeData(data)
+    }
+    return crypto.createHash('sha256').update(String(id)).digest().readUInt32BE(0) % 100
+  } catch (error) {
+    return 0
+  }
 }
 
 function updateSnapshot() {
@@ -435,7 +461,7 @@ function updateTrayItems() {
   if (current.state === 'ready') {
     return [{
       label: 'Restart to install update ' + current.latest,
-      click: () => updater.install()
+      click: () => installUpdate()
     }]
   }
   return [{
@@ -463,8 +489,12 @@ function notifyUpdateReady(status) {
 
 function setupUpdater() {
   updateScheduleEnabled = null
+  const config = readUpdateConfig()
   updater = createUpdater({
-    feedUrl: readUpdateFeed(),
+    feedUrl: config.url,
+    channel: config.channel,
+    rolloutBucket: updateRolloutBucket(),
+    isSkipped: (version) => readData().settings.skippedUpdateVersion === version,
     downloadDir: path.join(app.getPath('userData'), 'updates'),
     log: (line) => logLine(line),
     onStatus: (status) => {
@@ -475,6 +505,39 @@ function setupUpdater() {
   })
   updateTray()
   scheduleUpdateChecks()
+}
+
+// The installer is the one irreplaceable step. Keep the small data file and
+// its rolling copies beside the download before letting it run.
+function snapshotBeforeUpdate() {
+  const status = updater?.snapshot()
+  if (status?.state !== 'ready') return ''
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const dir = path.join(dataDir(), 'pre-update', stamp)
+    fs.mkdirSync(dir, { recursive: true })
+    const sources = [[path.basename(dataPath), dataPath]]
+    for (let generation = 0; generation <= BACKUP_GENERATIONS; generation += 1) {
+      sources.push([path.basename(backupPath(generation)), backupPath(generation)])
+    }
+    for (const [name, source] of sources) {
+      if (fs.existsSync(source)) fs.copyFileSync(source, path.join(dir, name))
+    }
+    fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({
+      at: Date.now(), from: app.getVersion(), to: status.latest || ''
+    }, null, 2) + '\n')
+    logLine('[update] pre-install snapshot ' + dir)
+    return dir
+  } catch (error) {
+    logLine('[update] pre-install snapshot failed: ' + error.message)
+    return ''
+  }
+}
+
+function installUpdate() {
+  if (!updater?.configured) return { ok: false, reason: 'Updates are not set up.' }
+  snapshotBeforeUpdate()
+  return updater.install()
 }
 
 // Automatic checks respect the Settings switch. A manual check always works.
@@ -500,6 +563,108 @@ function scheduleUpdateChecks() {
     updater.check()
   }, 30000)
   updateInterval = setInterval(() => updater.check(), 6 * 60 * 60 * 1000)
+}
+
+function backupInfo() {
+  const list = []
+  for (let generation = 0; generation <= BACKUP_GENERATIONS; generation += 1) {
+    const file = backupPath(generation)
+    try {
+      const stat = fs.statSync(file)
+      list.push({
+        generation,
+        name: path.basename(file),
+        at: stat.mtimeMs,
+        size: stat.size
+      })
+    } catch (error) {
+      /* that generation has not been written yet */
+    }
+  }
+  return list
+}
+
+function restoreBackup(generation) {
+  const index = Number(generation)
+  if (!Number.isInteger(index) || index < 0 || index > BACKUP_GENERATIONS) {
+    return { ok: false, reason: 'That backup does not exist.' }
+  }
+  const file = backupPath(index)
+  let parsed
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    return { ok: false, reason: 'That backup could not be read.' }
+  }
+  if (!parsed || !Array.isArray(parsed.tasks)) {
+    return { ok: false, reason: 'That backup is not a Casebook data file.' }
+  }
+  try {
+    if (fs.existsSync(dataPath)) fs.copyFileSync(dataPath, dataPath + '.before-restore')
+  } catch (error) {
+    /* a failed safety copy must not stop the requested restore */
+  }
+  if (!writeData(migrateData(parsed))) {
+    return { ok: false, reason: 'The current file is unreadable, so nothing was replaced.' }
+  }
+  rescheduleFromDisk()
+  send({ type: 'resume', tasksChanged: true })
+  logLine('[data] restored backup ' + path.basename(file))
+  return { ok: true }
+}
+
+// A short, task-free description for support. Task titles, notes and PDFs are
+// deliberately absent; only counts and settings cross the boundary.
+function diagnosticsText() {
+  const data = readData()
+  const status = updateSnapshot()
+  const settings = data.settings || {}
+  const tasks = data.tasks || []
+  const open = tasks.filter((task) => !task.done && !task.deleted).length
+  const done = tasks.filter((task) => task.done && !task.deleted).length
+  let tail = ''
+  try {
+    tail = fs.readFileSync(logPath, 'utf8').slice(-4000)
+  } catch (error) {
+    tail = '(no log yet)'
+  }
+  const flags = [
+    'notifications=' + (settings.notifications !== false),
+    'sound=' + (settings.sound !== false),
+    'roomAmbience=' + (settings.roomAmbience !== false),
+    'useLocation=' + (settings.useLocation !== false),
+    'reduceMotion=' + Boolean(settings.reduceMotion),
+    'autoUpdate=' + (settings.autoUpdate !== false)
+  ].join(' ')
+  return [
+    'Casebook ' + app.getVersion() + ' on ' + process.platform + ' ' + process.arch,
+    'Electron ' + process.versions.electron + ', Chromium ' + process.versions.chrome,
+    'Update: ' + status.state + ' | latest=' + (status.latest || '-') +
+      ' | channel=' + readUpdateConfig().channel + ' | feed=' + (status.feed || 'none'),
+    'Update id bucket: ' + updateRolloutBucket(),
+    'Preferences: ' + flags,
+    'Desk: ' + open + ' open, ' + done + ' filed, ' + tasks.length + ' total',
+    'Reminders: ' + scheduled.length + ' armed' + (pausedUntil > Date.now() ? ', paused' : ''),
+    '',
+    'Recent log:',
+    tail.trim()
+  ].join('\n')
+}
+
+function registerQuickCapture() {
+  if (process.platform !== 'win32') return
+  const shortcut = 'CommandOrControl+Alt+C'
+  try {
+    const ok = globalShortcut.register(shortcut, () => {
+      showWindow()
+      send({ type: 'quick-add' })
+    })
+    logLine(ok
+      ? '[shortcut] quick capture registered on ' + shortcut
+      : '[shortcut] ' + shortcut + ' is already used by another application')
+  } catch (error) {
+    logLine('[shortcut] could not register: ' + error.message)
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -715,6 +880,13 @@ function handle(channel, listener) {
 
 function registerIpc() {
   handle('data:load', () => readData())
+  handle('data:backups', () => backupInfo())
+  handle('data:restoreBackup', (_event, generation) => restoreBackup(generation))
+  handle('app:diagnostics', () => {
+    const text = diagnosticsText()
+    clipboard.writeText(text)
+    return { ok: true, text }
+  })
 
   // The renderer's boot read. Synchronous on purpose: the desk renders from a
   // synchronous snapshot, and this is one small local file.
@@ -812,7 +984,15 @@ function registerIpc() {
 
   handle('updates:status', () => updateSnapshot())
   handle('updates:check', () => (updater ? updater.check() : updateSnapshot()))
-  handle('updates:install', () => (updater ? updater.install() : { ok: false, reason: 'Updates are not set up.' }))
+  handle('updates:install', () => installUpdate())
+  handle('updates:skip', () => {
+    const current = updater?.snapshot()
+    if (!current?.latest) return current || updateSnapshot()
+    const data = readData()
+    data.settings = { ...data.settings, skippedUpdateVersion: current.latest }
+    writeData(data)
+    return updater.skip()
+  })
 
   // The driver's side of the app: a toast click, a tray menu item and a file
   // dialog, minus the OS in front of them. Registered only for --test-hooks,
@@ -854,6 +1034,18 @@ function registerIpc() {
           return [0, 1, 2]
             .map((generation) => path.basename(backupPath(generation)))
             .filter((name) => fs.existsSync(path.join(dataDir(), name)))
+        case 'backupNow':
+          try {
+            fs.copyFileSync(dataPath, backupPath(0))
+            return true
+          } catch (error) {
+            return false
+          }
+        case 'shortcut':
+          return globalShortcut.isRegistered('CommandOrControl+Alt+C')
+        case 'quickCapture':
+          send({ type: 'quick-add' })
+          return true
         default:
           return null
       }
@@ -1038,6 +1230,7 @@ if (!gotLock) {
     createWindow()
     if (!isWarmup) createTray()
     setupUpdater()
+    if (!isWarmup) registerQuickCapture()
     rescheduleFromDisk()
 
     // setTimeout does not survive a suspended machine or a clock change, so
@@ -1050,6 +1243,10 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true
+  })
+
+  app.on('will-quit', () => {
+    try { globalShortcut.unregisterAll() } catch (error) { /* already gone */ }
   })
 
   // Keep running in the tray when all windows are closed.

@@ -31,12 +31,22 @@ if (!installers.length) {
 const { name, file } = installers[0]
 const bytes = fs.readFileSync(file)
 const sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
+const rollout = process.env.CASEBOOK_ROLLOUT
+  ? Number(process.env.CASEBOOK_ROLLOUT)
+  : null
+if (rollout !== null && (!Number.isFinite(rollout) || rollout < 0 || rollout > 100)) {
+  console.error('CASEBOOK_ROLLOUT must be a number between 0 and 100')
+  process.exit(1)
+}
+
 const manifest = {
   version: pkg.version,
   file: name,
   sha256,
   size: bytes.length,
-  releaseDate: new Date().toISOString()
+  releaseDate: new Date().toISOString(),
+  ...(process.env.CASEBOOK_UPDATE_CHANNEL ? { channel: process.env.CASEBOOK_UPDATE_CHANNEL } : {}),
+  ...(rollout !== null ? { rollout } : {})
 }
 const target = path.join(releaseDir, 'latest.json')
 fs.writeFileSync(target, JSON.stringify(manifest, null, 2) + '\n')

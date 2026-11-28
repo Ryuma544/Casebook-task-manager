@@ -19,7 +19,15 @@ if (raw && !url) {
   process.exit(1)
 }
 
+const rawChannel = (process.env.CASEBOOK_UPDATE_CHANNEL || 'stable').trim().toLowerCase()
+if (!/^[a-z0-9-]{1,32}$/.test(rawChannel)) {
+  console.error('CASEBOOK_UPDATE_CHANNEL must be 1-32 lowercase letters, digits or dashes: ' + rawChannel)
+  process.exit(1)
+}
+
 const target = path.join(root, 'dist', 'update-config.json')
 fs.mkdirSync(path.dirname(target), { recursive: true })
-fs.writeFileSync(target, JSON.stringify({ url: url || '' }, null, 2) + '\n')
-console.log(url ? 'Update feed: ' + url : 'Update feed: not configured (update checks disabled)')
+fs.writeFileSync(target, JSON.stringify({ url: url || '', channel: rawChannel }, null, 2) + '\n')
+console.log(url
+  ? 'Update feed: ' + url + ' (channel ' + rawChannel + ')'
+  : 'Update feed: not configured (update checks disabled)')

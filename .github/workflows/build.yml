@@ -37,6 +37,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.CSC_LINK != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Setup Node.js
@@ -60,6 +62,20 @@ jobs:
         run: npm run dist:win
       - name: Write the update manifest
         run: npm run update:manifest
+      - name: Verify the signature when a certificate is configured
+        if: env.HAS_SIGNING_CERT == 'true'
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+        run: |
+          $files = @(Get-ChildItem release/*.exe) + @(Get-Item release/win-unpacked/Casebook.exe)
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne 'Valid') {
+              throw "$($file.Name) is not validly signed: $($signature.Status)"
+            }
+            Write-Output "$($file.Name): $($signature.SignerCertificate.Subject)"
+          }
       - name: Record whether the installer was signed
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -67,7 +83,7 @@ jobs:
           if (-not $env:CSC_LINK) {
             Write-Output "No CSC_LINK secret: the installer is unsigned."
           } else {
-            Write-Output "CSC_LINK is set: electron-builder will sign the installer."
+            Write-Output "CSC_LINK is set and its signature was verified."
           }
       - name: Checksum the installer
         shell: pwsh

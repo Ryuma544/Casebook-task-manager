@@ -67,6 +67,19 @@ export function parseManifest(input, feedUrl) {
   const size = data.size
   if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0 || size > 2 * 1024 * 1024 * 1024) return null
 
+  const channel = data.channel === undefined
+    ? ''
+    : String(data.channel).trim().toLowerCase()
+  if (channel && !/^[a-z0-9-]{1,32}$/.test(channel)) return null
+  // A staged release may name the percentage of installs that should see it.
+  let rollout = 100
+  if (data.rollout !== undefined) {
+    if (typeof data.rollout !== 'number' || !Number.isFinite(data.rollout) || data.rollout < 0 || data.rollout > 100) {
+      return null
+    }
+    rollout = data.rollout
+  }
+
   const base = normalizeFeedUrl(feedUrl)
   if (!base) return null
   let downloadUrl
@@ -81,6 +94,17 @@ export function parseManifest(input, feedUrl) {
     file,
     sha256: String(data.sha256).toLowerCase(),
     size,
+    notes: typeof data.notes === 'string' ? data.notes.slice(0, 2000) : '',
+    channel,
+    rollout,
     downloadUrl
   }
+}
+
+// A stable per-install bucket (0-99) decides whether a staged release is for
+// this copy. A 100% rollout is everyone; an unreadable bucket stays on stable.
+export function inRollout(rollout, bucket) {
+  if (!Number.isFinite(rollout) || rollout >= 100) return true
+  if (!Number.isFinite(bucket)) return false
+  return bucket >= 0 && bucket < rollout
 }

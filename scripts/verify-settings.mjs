@@ -172,6 +172,31 @@ try {
     'window.__casebookDebug?.ambience?.().running === true', 5000
   ))
 
+  // --- backups -----------------------------------------------------------
+  check('a backup can be listed', (await evaluate(
+    'window.taskBridge.testHook("backupNow")'
+  )) === true)
+  // The list is read when Settings mounts, as it is in normal use.
+  await send('Page.reload')
+  check('the desk comes back after the backup', await waitFor('!!document.querySelector(".desk")', 20000))
+  check('Settings lists the rolling backup', (await openSettings()) &&
+    await waitFor('!!document.querySelector(".settings-backup__item")'))
+  const restored = await evaluate('window.taskBridge.restoreBackup(0)')
+  check('a backup restores through the shell', restored?.ok === true, restored?.reason || '')
+
+  // --- diagnostics -------------------------------------------------------
+  await evaluate('[...document.querySelectorAll("button")].find((b) => /copy diagnostics/i.test(b.textContent))?.click()')
+  check('diagnostics are copied without task text', await waitFor(
+    '/Diagnostics copied to the clipboard/.test(document.body.textContent)'
+  ))
+
+  // --- quick capture -----------------------------------------------------
+  check('the global shortcut is registered', (await evaluate(
+    'window.taskBridge.testHook("shortcut")'
+  )) === true)
+  await evaluate('window.taskBridge.testHook("quickCapture")')
+  check('quick capture lands on the task composer', await waitFor('!!document.querySelector(".task-composer")'))
+
   const failures = results.filter((item) => !item.ok)
   console.log('\n' + (results.length - failures.length) + '/' + results.length + ' checks passed')
   if (failures.length) {

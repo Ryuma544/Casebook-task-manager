@@ -889,12 +889,13 @@ export default function DeskScene({
   onToggleLamp,
   onOpenFolio,
   onOpenNotes,
-  onOpenStopwatch
+  onOpenStopwatch,
+  reduceMotion = false
 }) {
   const canvasRef = useRef(null)
   const tooltipRef = useRef(null)
   const folioRef = useRef(null)
-  const stateRef = useRef({ lampOn, active, notes })
+  const stateRef = useRef({ lampOn, active, notes, reduceMotion })
   const callbacksRef = useRef({ onToggleLamp, onOpenFolio, onOpenNotes, onOpenStopwatch })
   const applyNotesRef = useRef(null)
   const applyWeatherRef = useRef(null)
@@ -903,6 +904,10 @@ export default function DeskScene({
   useEffect(() => {
     stateRef.current.lampOn = lampOn
   }, [lampOn])
+
+  useEffect(() => {
+    stateRef.current.reduceMotion = Boolean(reduceMotion)
+  }, [reduceMotion])
 
   useEffect(() => {
     stateRef.current.active = active
@@ -1799,12 +1804,23 @@ export default function DeskScene({
     const seasonTintColor = new THREE.Color('#9fb0c4')
     let raf = 0
     let lastFrame = performance.now()
+    let lastPaint = 0
 
     const animate = (frameTime) => {
       raf = requestAnimationFrame(animate)
-      const dt = Math.min((frameTime - lastFrame) / 1000, 0.05)
+      // The room is scenery: 30 fps is smooth enough for the rain, while the
+      // desk (or a reduced-motion request) does not need a fresh WebGL frame
+      // sixty times a second. Skipped frames leave lastFrame alone, so the
+      // next paint advances by the real elapsed time.
+      const interval = stateRef.current.reduceMotion
+        ? 250
+        : stateRef.current.active ? 1000 / 30 : 100
+      if (frameTime - lastPaint < interval) return
+      lastPaint = frameTime
+      const dt = Math.min((frameTime - lastFrame) / 1000, 0.1)
       lastFrame = frameTime
       const elapsed = frameTime * 0.001
+      const still = Boolean(stateRef.current.reduceMotion)
       const lampTarget = stateRef.current.lampOn ? 1 : 0
       lampMix += (lampTarget - lampMix) * Math.min(1, dt * 5)
 
@@ -1902,8 +1918,10 @@ export default function DeskScene({
       for (const cloud of clouds) {
         cloud.material.opacity += (cloudTarget * (0.5 + daylight * 0.5) - cloud.material.opacity) * Math.min(1, dt * 1.6)
         cloud.material.color.setScalar(cloudTint)
-        cloud.position.x += dt * cloud.userData.speed
-        if (cloud.position.x > 1.8) cloud.position.x = cloud.userData.reset
+        if (!still) {
+          cloud.position.x += dt * cloud.userData.speed
+          if (cloud.position.x > 1.8) cloud.position.x = cloud.userData.reset
+        }
       }
 
       // the floodlights come up as the light goes
@@ -1912,9 +1930,9 @@ export default function DeskScene({
 
       // rain over the glass, heavier in a storm
       const rainy = kind === 'rain' || kind === 'storm'
-      rain.lines.visible = rainy
+      rain.lines.visible = rainy && !still
       rain.lines.material.opacity += ((kind === 'storm' ? 0.52 : 0.32) - rain.lines.material.opacity) * Math.min(1, dt * 2)
-      if (rainy) {
+      if (rainy && !still) {
         const positions = rain.geometry.attributes.position.array
         const fall = kind === 'storm' ? 1.8 : 1
         for (let i = 0; i < rain.drops.length; i += 1) {
@@ -1931,8 +1949,8 @@ export default function DeskScene({
 
       // snow, drifting down instead of falling
       const snowy = kind === 'snow'
-      snow.points.visible = snowy
-      if (snowy) {
+      snow.points.visible = snowy && !still
+      if (snowy && !still) {
         const flakePositions = snow.points.geometry.attributes.position.array
         for (let i = 0; i < snow.flakes.length; i += 1) {
           const flake = snow.flakes[i]
@@ -1959,7 +1977,7 @@ export default function DeskScene({
       hourHand.rotation.z = -(hours / 12) * Math.PI * 2
 
       const clickAge = elapsed - watchClickedAt
-      const clickOn = clickAge >= 0 && clickAge < 0.9
+      const clickOn = !still && clickAge >= 0 && clickAge < 0.9
       const clickLift = clickOn ? Math.sin((clickAge / 0.9) * Math.PI) : 0
       const clickFade = clickOn ? 1 - clickAge / 0.9 : 0
       watchCase.position.y = 0.045 + clickLift * 0.16
@@ -1995,19 +2013,20 @@ export default function DeskScene({
 
       // notes stir in the window draught
       noteMeshes.forEach((entry, index) => {
-        entry.group.rotation.z = noteLayout[index].rot + Math.sin(elapsed * 0.7 + index * 1.7) * 0.006
+        entry.group.rotation.z = noteLayout[index].rot +
+          (still ? 0 : Math.sin(elapsed * 0.7 + index * 1.7) * 0.006)
       })
 
       // hover lift
       for (const root of interactive) {
-        const scale = root.userData.hovered ? 1.022 : 1
+        const scale = root.userData.hovered && !still ? 1.022 : 1
         root.scale.lerp(new THREE.Vector3(scale, scale, scale), Math.min(1, dt * 10))
       }
 
       // drag to look, pointer to lean
       yaw += (yawTarget - yaw) * Math.min(1, dt * 8)
-      parallax.x += (parallax.tx - parallax.x) * Math.min(1, dt * 4)
-      parallax.y += (parallax.ty - parallax.y) * Math.min(1, dt * 4)
+      parallax.x += ((still ? 0 : parallax.tx) - parallax.x) * Math.min(1, dt * 4)
+      parallax.y += ((still ? 0 : parallax.ty) - parallax.y) * Math.min(1, dt * 4)
       const offset = basePosition.clone().sub(target)
       offset.applyAxisAngle(UP, yaw)
       const desired = target.clone().add(offset)

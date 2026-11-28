@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell, Volume2, Clock, ListChecks, Lamp, FileText, MapPin, Trash2, ShieldCheck, ClipboardList, FolderOpen, Timer, Power, Download, Upload, ScrollText } from 'lucide-react'
+import { Bell, Volume2, Clock, ListChecks, Lamp, FileText, MapPin, Trash2, ShieldCheck, ClipboardList, FolderOpen, Timer, Power, Download, Upload, ScrollText, Copy, RotateCcw } from 'lucide-react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { fmtBriefDate } from '../data.js'
@@ -102,12 +102,33 @@ export default function SettingsView({
       case 'idle': return version + 'Up to date.'
       case 'downloading': return 'Downloading version ' + update.latest + ' · ' + (update.progress || 0) + '%'
       case 'ready': return 'Version ' + update.latest + ' is downloaded. Restart to install it.'
+      case 'skipped': return 'Version ' + update.latest + ' is skipped. A newer release will be offered.'
       case 'error': return 'The update check failed: ' + (update.error || 'unknown error')
       default: return version + 'Update state: ' + update.state
     }
   })()
 
   const [backup, setBackup] = useState({ busy: false, message: '' })
+  const [backupList, setBackupList] = useState([])
+  const [diagnosticNote, setDiagnosticNote] = useState('')
+  const [updateLater, setUpdateLater] = useState(false)
+
+  const refreshBackups = async () => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.backups) return
+    try {
+      const list = await bridge.backups()
+      setBackupList(Array.isArray(list) ? list : [])
+    } catch (error) {
+      /* the desk still works without the backup list */
+    }
+  }
+
+  useEffect(() => { refreshBackups() }, [])
+
+  useEffect(() => {
+    if (update?.state !== 'ready') setUpdateLater(false)
+  }, [update?.state])
 
   const runExport = async () => {
     setBackup({ busy: true, message: '' })
@@ -140,6 +161,51 @@ export default function SettingsView({
       window.location.reload()
     } catch (error) {
       setBackup({ busy: false, message: 'That copy could not be restored.' })
+    }
+  }
+
+  const runRestore = async (generation) => {
+    const sure = window.confirm(
+      'Restore this backup over the desk? Every task, note and entry currently on it is replaced.'
+    )
+    if (!sure) return
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.restoreBackup) return
+    setBackup({ busy: true, message: '' })
+    try {
+      const result = await bridge.restoreBackup(generation)
+      if (!result?.ok) {
+        setBackup({ busy: false, message: result?.reason || 'Nothing was restored.' })
+        return
+      }
+      // The in-memory desk is stale now; read it back from the restored file.
+      window.location.reload()
+    } catch (error) {
+      setBackup({ busy: false, message: 'That backup could not be restored.' })
+    }
+  }
+
+  const copyDiagnostics = async () => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.diagnostics) return
+    try {
+      const result = await bridge.diagnostics()
+      setDiagnosticNote(result?.ok
+        ? 'Diagnostics copied to the clipboard.'
+        : 'Diagnostics could not be copied.')
+    } catch (error) {
+      setDiagnosticNote('Diagnostics could not be copied.')
+    }
+  }
+
+  const skipThisVersion = async () => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.skipUpdate) return
+    try {
+      const info = await bridge.skipUpdate()
+      if (info) setUpdate(info)
+    } catch (error) {
+      setUpdate((current) => ({ ...(current || {}), state: 'error', error: 'The version could not be skipped.' }))
     }
   }
 
@@ -277,6 +343,28 @@ export default function SettingsView({
                 One JSON file holding every task, note, calendar entry and setting. Three
                 rolling copies of the last good data.json are kept beside it.
               </p>
+              {backupList.length > 0 && (
+                <div className="settings-backup__list">
+                  {backupList.map((item) => (
+                    <div className="settings-backup__item" key={item.name}>
+                      <span>
+                        {new Date(item.at).toLocaleString([], {
+                          day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+                        })}
+                        <span className="settings-backup__size"> · {Math.max(1, Math.round(item.size / 1024))} KB</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="settings-reset settings-reset--quiet"
+                        onClick={() => runRestore(item.generation)}
+                        disabled={backup.busy}
+                      >
+                        <RotateCcw size={13} aria-hidden="true" /> Restore
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {backup.message && <p className="settings-reset__hint" role="status">{backup.message}</p>}
             </div>
           )}
@@ -285,6 +373,14 @@ export default function SettingsView({
             <ScrollText size={14} aria-hidden="true" /> Open the reminder log
           </button>
           <p className="settings-reset__hint">Every alarm that was armed or fired is written beside the data file.</p>
+
+          <button type="button" className="settings-reset settings-reset--quiet" onClick={copyDiagnostics}>
+            <Copy size={14} aria-hidden="true" /> Copy diagnostics
+          </button>
+          <p className="settings-reset__hint">
+            Version, update state and recent log lines — no task text or notes.
+            {diagnosticNote ? ' ' + diagnosticNote : ''}
+          </p>
 
           <div className="settings-backup settings-updates">
             <div className="settings-backup__row">
@@ -296,13 +392,31 @@ export default function SettingsView({
               >
                 <Download size={14} aria-hidden="true" /> Check for updates
               </button>
-              {update?.state === 'ready' && (
+              {update?.state === 'ready' && !updateLater && (
                 <button type="button" className="settings-reset settings-reset--quiet" onClick={installUpdate}>
                   <Power size={14} aria-hidden="true" /> Restart and install
                 </button>
               )}
+              {update?.state === 'ready' && !updateLater && (
+                <button type="button" className="settings-reset settings-reset--quiet" onClick={skipThisVersion}>
+                  <RotateCcw size={14} aria-hidden="true" /> Skip this version
+                </button>
+              )}
+              {update?.state === 'ready' && updateLater && (
+                <button type="button" className="settings-reset settings-reset--quiet" onClick={() => setUpdateLater(false)}>
+                  <Download size={14} aria-hidden="true" /> Show update
+                </button>
+              )}
             </div>
+            {update?.state === 'ready' && update.notes && (
+              <p className="settings-reset__hint settings-updates__notes">{update.notes}</p>
+            )}
             <p className="settings-reset__hint" role="status">{updateLine}</p>
+            {update?.state === 'ready' && !updateLater && (
+              <button type="button" className="settings-reset settings-reset--quiet" onClick={() => setUpdateLater(true)}>
+                <Clock size={14} aria-hidden="true" /> Later
+              </button>
+            )}
           </div>
         </div>
       </div>

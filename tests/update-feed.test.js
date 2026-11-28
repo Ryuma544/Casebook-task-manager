@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareVersions, normalizeFeedUrl, parseManifest } from '../electron/update-feed.js'
+import { compareVersions, inRollout, normalizeFeedUrl, parseManifest } from '../electron/update-feed.js'
 
 const sha = 'a'.repeat(64)
 const manifest = {
@@ -47,10 +47,23 @@ describe('normalizeFeedUrl', () => {
 describe('parseManifest', () => {
   const feed = 'https://updates.example.com/casebook/'
 
-  it('returns absolute download and manifest URLs', () => {
+  it('returns absolute download URLs and keeps release notes', () => {
     const parsed = parseManifest(manifest, feed)
     expect(parsed.version).toBe('1.2.3')
+    expect(parsed.notes).toBe('Fixes')
+    expect(parsed.channel).toBe('')
+    expect(parsed.rollout).toBe(100)
     expect(parsed.downloadUrl).toBe('https://updates.example.com/casebook/Casebook%20Setup%201.2.3.exe')
+  })
+
+  it('accepts a release channel and a staged rollout, and rejects bad values', () => {
+    expect(parseManifest({ ...manifest, channel: 'Beta-1', rollout: 25 }, feed)).toMatchObject({
+      channel: 'beta-1', rollout: 25
+    })
+    expect(parseManifest({ ...manifest, channel: 'not a channel' }, feed)).toBeNull()
+    expect(parseManifest({ ...manifest, rollout: -1 }, feed)).toBeNull()
+    expect(parseManifest({ ...manifest, rollout: 101 }, feed)).toBeNull()
+    expect(parseManifest({ ...manifest, rollout: '25' }, feed)).toBeNull()
   })
 
   it('rejects a path instead of a bare installer name', () => {
@@ -75,5 +88,22 @@ describe('parseManifest', () => {
     expect(parseManifest('{', feed)).toBeNull()
     expect(parseManifest(null, feed)).toBeNull()
     expect(parseManifest([], feed)).toBeNull()
+  })
+})
+
+describe('inRollout', () => {
+  it('offers a full rollout to every install', () => {
+    expect(inRollout(100, 0)).toBe(true)
+    expect(inRollout(100, 99)).toBe(true)
+  })
+
+  it('offers a staged rollout only to its bucket', () => {
+    expect(inRollout(25, 24)).toBe(true)
+    expect(inRollout(25, 25)).toBe(false)
+    expect(inRollout(0, 0)).toBe(false)
+  })
+
+  it('keeps an unreadable bucket out of a staged release', () => {
+    expect(inRollout(50, NaN)).toBe(false)
   })
 })
