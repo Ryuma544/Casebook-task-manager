@@ -23,6 +23,7 @@
     "verify:desktop": "node scripts/verify-desktop.mjs",
     "verify:settings": "node scripts/verify-settings.mjs",
     "verify:updates": "node scripts/verify-updates.mjs",
+    "verify:packaged-updates": "node scripts/verify-packaged-updates.mjs",
     "notices": "node scripts/third-party-notices.mjs"
   },
   "dependencies": {

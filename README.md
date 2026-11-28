@@ -76,6 +76,8 @@ npm test               # unit tests: dates, recurrence, reminders, clock changes
 npm run build && npm run verify:desktop
 npm run build && npm run verify:settings   # location, motion, ambience switches
 npm run build && npm run verify:updates    # auto check, hash refusal, stub install
+CASEBOOK_UPDATE_URL=http://127.0.0.1:9455/ npm run dist:win
+npm run verify:packaged-updates           # packaged app, baked feed, stub install
 ```
 
 `verify:desktop` launches the built app against a throwaway data folder and

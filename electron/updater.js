@@ -127,6 +127,7 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
     if (busy) return snapshot()
     busy = true
     try {
+      log('[update] checking ' + feed)
       publish({ state: 'checking', error: '' })
       const manifest = await fetchManifest()
       if (compareVersions(manifest.version, app.getVersion()) <= 0) {

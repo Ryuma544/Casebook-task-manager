@@ -6,13 +6,14 @@
 //
 //   npm run build && npm run verify:updates
 
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import electronPath from 'electron'
+import { buildStub } from './update-stub.mjs'
 
 const PORT = 9235
 const root = path.resolve(import.meta.dirname, '..')
@@ -26,45 +27,7 @@ function check(name, ok, detail = '') {
   console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' — ' + detail : ''))
 }
 
-// A real Windows executable, compiled from a few lines of C#. It records its
-// arguments and exits; it installs nothing and touches nothing.
-const STUB_SOURCE = `
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Threading;
-
-public class CasebookUpdateStub
-{
-    public static void Main(string[] args)
-    {
-        string log = Environment.GetEnvironmentVariable("CASEBOOK_STUB_LOG");
-        if (!string.IsNullOrEmpty(log))
-        {
-            File.WriteAllText(log,
-                "args=" + string.Join(" ", args) + Environment.NewLine +
-                "pid=" + Process.GetCurrentProcess().Id + Environment.NewLine);
-        }
-        Thread.Sleep(1500);
-    }
-}
-`
-
-function buildStub() {
-  const source = path.join(tempDir, 'CasebookUpdateStub.cs')
-  const exe = path.join(tempDir, 'CasebookUpdateStub.exe')
-  fs.writeFileSync(source, STUB_SOURCE)
-  const result = spawnSync('powershell.exe', [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-    `Add-Type -Path '${source}' -OutputAssembly '${exe}' -OutputType ConsoleApplication`
-  ], { encoding: 'utf8', windowsHide: true })
-  if (result.status !== 0 || !fs.existsSync(exe)) {
-    throw new Error('could not compile the stub installer: ' + (result.stderr || result.stdout))
-  }
-  return exe
-}
-
-const stubExe = buildStub()
+const stubExe = buildStub(tempDir)
 const payload = fs.readFileSync(stubExe)
 const sha256 = crypto.createHash('sha256').update(payload).digest('hex')
 const installerName = 'Casebook-Test-9.9.9.exe'
