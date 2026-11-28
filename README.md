@@ -260,3 +260,4 @@ build/icon.png, build/icon.ico app icons
 ## Licence
 
 MIT — see [LICENSE](LICENSE).
+"" 
