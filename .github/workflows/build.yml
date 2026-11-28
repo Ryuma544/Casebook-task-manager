@@ -1,0 +1,116 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and build renderer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Test
+        run: npm test
+      - name: Build renderer
+        run: npm run build
+
+  installer:
+    name: Build installer
+    needs: test
+    # Packaging downloads NSIS and the signing tooling, so it runs on a tag or
+    # on demand rather than on every push.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      # electron-builder reads these two variables itself. When they are absent
+      # (a fork, or a repository without the certificate) the build continues
+      # unsigned rather than failing; the release notes should say so.
+      - name: Build installer
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # The directory holding latest.json and the installer for this
+          # release. For GitHub Releases use
+          # https://github.com/OWNER/REPO/releases/latest/download/
+          CASEBOOK_UPDATE_URL: ${{ secrets.CASEBOOK_UPDATE_URL }}
+        run: npm run dist:win
+      - name: Write the update manifest
+        run: npm run update:manifest
+      - name: Verify the signature when a certificate is configured
+        if: env.HAS_SIGNING_CERT == 'true'
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+        run: |
+          $files = @(Get-ChildItem release/*.exe) + @(Get-Item release/win-unpacked/Casebook.exe)
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne 'Valid') {
+              throw "$($file.Name) is not validly signed: $($signature.Status)"
+            }
+            Write-Output "$($file.Name): $($signature.SignerCertificate.Subject)"
+          }
+      - name: Record whether the installer was signed
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+        run: |
+          if (-not $env:CSC_LINK) {
+            Write-Output "No CSC_LINK secret: the installer is unsigned."
+          } else {
+            Write-Output "CSC_LINK is set and its signature was verified."
+          }
+      - name: Checksum the installer
+        shell: pwsh
+        run: |
+          Get-ChildItem release/*.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)" | Out-File -Append -Encoding ascii release/SHA256SUMS.txt
+          }
+          Get-Content release/SHA256SUMS.txt
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: casebook-setup
+          path: |
+            release/*.exe
+            release/latest.json
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+      # A tag is the release: the installer and its checksum are attached to a
+      # draft release the maintainer reviews before publishing.
+      - name: Draft GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            release/*.exe
+            release/latest.json
+            release/SHA256SUMS.txt

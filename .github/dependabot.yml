@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Electron and its packaging toolchain move together; one PR keeps the
+      # versions compatible and the installer testable.
+      electron:
+        patterns:
+          - electron
+          - electron-builder
+          - "@electron/*"
+          - resedit
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
