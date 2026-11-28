@@ -1,9 +1,12 @@
 // First-run migration, driven end to end:
 //   - seed the desk's browser drawer with tasks,
 //   - close the app, delete data.json, keep the profile and install-id,
-//   - relaunch and watch the data folder until the window appears: data.json
-//     must not exist before the renderer's mount save can migrate the drawer,
+//   - relaunch: the boot path must not have created data.json, so the mount
+//     save still has a missing file to migrate the drawer from,
 //   - then the file must hold the seeded tasks and the desk must show them.
+//
+// The early-file check reads boot state captured in main after every boot-time
+// writer ran, so it does not depend on when this driver polls the folder.
 //
 // Launches the built app with --test-hooks against a throwaway data folder.
 //   npm run build && npm run verify:first-run
@@ -31,6 +34,20 @@ const SEEDED_TASKS = [
   { id: 'migrate-2', title: 'MIGRATE TWO', done: false, dueAt: null, subtasks: [] }
 ]
 
+// Poll the file until it holds what is expected, so a slow disk or a slow mount
+// save is waited out instead of read once and raced.
+async function readDataWhen(predicate, timeout = 20000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8'))
+      if (predicate(parsed)) return parsed
+    } catch (error) { /* not written yet */ }
+    await sleep(100)
+  }
+  return null
+}
+
 function launch(port) {
   const proc = spawn(electronPath, ['.', '--test-hooks', `--remote-debugging-port=${port}`], {
     cwd: root,
@@ -44,17 +61,15 @@ function launch(port) {
   return { proc, log: () => output }
 }
 
-async function waitForPage(port, onIdle) {
+async function waitForPage(port) {
   const deadline = Date.now() + 30000
   while (Date.now() < deadline) {
-    let page = null
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json`)
-      page = (await response.json()).find((item) => item.type === 'page')
+      const page = (await response.json()).find((item) => item.type === 'page')
+      if (page) return page
     } catch (error) { /* still booting */ }
-    if (page) return page
-    onIdle?.()
-    await sleep(50)
+    await sleep(100)
   }
   return null
 }
@@ -111,28 +126,20 @@ try {
   check('the desk renders', await session.waitFor('!!document.querySelector(".desk")', 25000))
   check('the install id has its own file', fs.existsSync(installIdFile))
 
-  const drawerCount = await session.evaluate(
-    'localStorage.setItem("tasks-desk-tasks-v2", ' +
-    JSON.stringify(JSON.stringify(SEEDED_TASKS)) + ') ?? ' +
-    'JSON.parse(localStorage.getItem("tasks-desk-tasks-v2")).length'
-  )
+  const drawerCount = await session.evaluate(`(() => {
+    localStorage.setItem('tasks-desk-tasks-v2', ${JSON.stringify(JSON.stringify(SEEDED_TASKS))})
+    return JSON.parse(localStorage.getItem('tasks-desk-tasks-v2')).length
+  })()`)
   check('the browser drawer holds the tasks', drawerCount === 2, String(drawerCount))
-  check('the first launch has an empty data.json', (() => {
-    try {
-      const data = JSON.parse(fs.readFileSync(dataFile, 'utf8'))
-      return Array.isArray(data.tasks) && data.tasks.length === 0
-    } catch (error) {
-      return false
-    }
-  })())
+  const firstData = await readDataWhen((data) => Array.isArray(data.tasks), 10000)
+  check('the first launch has an empty data.json',
+    Array.isArray(firstData?.tasks) && firstData.tasks.length === 0,
+    firstData ? firstData.tasks.length + ' tasks' : 'no data.json')
 
-  // A reload makes Chromium flush the drawer to disk before the quit.
-  await sleep(1200)
+  // A reload makes Chromium commit the drawer through the profile before the
+  // quit. Whether it reached disk is proved by the relaunch below.
   await session.send('Page.reload')
-  check('the drawer survives a reload', await session.waitFor(
-    '!!document.querySelector(".desk") && ' +
-    'JSON.parse(localStorage.getItem("tasks-desk-tasks-v2") || "[]").length === 2', 25000
-  ))
+  await session.waitFor('!!document.querySelector(".desk")', 25000)
   installId = fs.readFileSync(installIdFile, 'utf8').trim()
   await sleep(800)
 } finally {
@@ -157,29 +164,25 @@ check('data.json is gone before the relaunch', !fs.existsSync(dataFile))
 try {
   // --- second launch: migrate, and never create the file early ------------
   app = launch(9236)
-  let sawDataBeforeWindow = false
-  page = await waitForPage(9236, () => {
-    if (fs.existsSync(dataFile)) sawDataBeforeWindow = true
-  })
+  page = await waitForPage(9236)
   if (!page) throw new Error('the app never opened a page on the relaunch\n' + app.log())
-  const existedAtWindow = fs.existsSync(dataFile)
   session = await connect(page)
 
-  check('no data.json is created before the window opens', !sawDataBeforeWindow)
-  check('data.json is still absent when the window appears', !existedAtWindow)
+  // The flag is recorded in main before the renderer's first read is served;
+  // wait out the rare window where the hook exists but the flag is not set yet.
+  let boot = null
+  for (let tick = 0; tick < 20; tick += 1) {
+    boot = await session.evaluate('window.taskBridge.testHook("bootState")')
+    if (typeof boot?.dataFileAtBoot === 'boolean') break
+    await sleep(100)
+  }
+  check('the boot path leaves no data.json behind', boot?.dataFileAtBoot === false,
+    boot ? 'dataFileAtBoot=' + boot.dataFileAtBoot : 'no boot state')
   check('the desk comes back after the relaunch', await session.waitFor('!!document.querySelector(".desk")', 25000))
 
-  let migrated = null
-  const deadline = Date.now() + 20000
-  while (Date.now() < deadline && !migrated) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8'))
-      if (Array.isArray(parsed.tasks) && parsed.tasks.some((task) => task.id === 'migrate-1')) {
-        migrated = parsed
-      }
-    } catch (error) { /* the mount save has not landed yet */ }
-    if (!migrated) await sleep(100)
-  }
+  const migrated = await readDataWhen(
+    (data) => Array.isArray(data.tasks) && data.tasks.some((task) => task.id === 'migrate-1')
+  )
   check('the drawer was written to data.json after the mount', Boolean(migrated))
   check('both seeded tasks survived the migration',
     migrated?.tasks?.map((task) => task.id).sort().join(',') === 'migrate-1,migrate-2',

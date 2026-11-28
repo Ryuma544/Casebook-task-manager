@@ -63,6 +63,10 @@ let testDialogPath = null
 let dataPath = ''
 let pdfDir = ''
 let firstShow = true
+// Whether the boot path left a data.json behind, read by the first-run driver.
+// A missing file is what tells the desk to migrate the browser's drawer, so a
+// boot-time writer here would strand those tasks.
+let bootDataFile = null
 let lastCasebookReplay = 0
 let updater = null
 let updateBootTimer = null
@@ -1134,6 +1138,8 @@ function registerIpc() {
           }
         case 'dataPath':
           return dataPath
+        case 'bootState':
+          return { dataFileAtBoot: bootDataFile }
         case 'backups':
           return [0, 1, 2]
             .map((generation) => path.basename(backupPath(generation)))
@@ -1333,6 +1339,10 @@ if (!gotLock) {
     createWindow()
     if (!isWarmup) createTray()
     setupUpdater()
+    // Every boot-time writer has now had its turn, and main's event loop has
+    // not yet served the renderer's first read or save. Record what the boot
+    // path left behind so the first-run driver can check it without racing.
+    bootDataFile = fs.existsSync(dataPath)
     if (!isWarmup) registerQuickCapture()
     rescheduleFromDisk()
 
