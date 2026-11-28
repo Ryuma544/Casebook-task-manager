@@ -300,7 +300,14 @@ export const DEFAULT_PREFS = {
   sound: true,
   hour12: false,
   showCompleted: true,
-  notesLines: true
+  notesLines: true,
+  // The weather dial asks the OS for a position and falls back to an IP
+  // lookup. Both leave the machine, so they are a preference, not a given.
+  useLocation: true,
+  // Reduce motion is offered in the desk as well as honoured from Windows.
+  reduceMotion: false,
+  // The room tone is part of Desk sounds, but it can be switched off on its own.
+  roomAmbience: true
 }
 
 // The desk opens empty. Samples left behind by the first build are cleared

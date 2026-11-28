@@ -2,6 +2,9 @@ node_modules/
 dist/
 release/
 *.log
+npm-debug.log*
+*.orig
+*.rej
 .env
 .env.*
 !.env.example

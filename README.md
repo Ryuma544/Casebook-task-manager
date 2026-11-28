@@ -29,8 +29,9 @@ build. Everything stays on the machine — no accounts, no telemetry, no CDN.
 - **The window behind the desk** — a stadium at dusk whose glass follows the
   real daylight: sunrise and sunset for your latitude, the current season, the
   weather (clear, cloud, rain, storm) and a sun or moon that travels the pane.
-- **Settings** — reminders, sound, clock, completed tasks, the desk lamp, desk
-  conditions, start at login, backup and restore, and "empty the desk".
+- **Settings** — reminders, sound and room ambience, location use, reduced
+  motion, the clock, completed tasks, the desk lamp, desk conditions, start at
+  login, backup and restore, the reminder log, and "empty the desk".
 
 ## Requirements
 
@@ -59,31 +60,41 @@ npm run desktop:dev    # Electron pointed at that server
 npm run dist:win
 ```
 
-Writes the NSIS installer to `release/`. electron-builder downloads its own
-tooling on first run. The `afterPack` hook hardens the packaged executable:
-ASAR integrity validation and the permissive Electron fuses are turned off
-before the binary is signed.
+Writes the NSIS installer to `release/`.   electron-builder downloads its own
+  tooling on first run. The `afterPack` hook hardens the packaged executable:
+  ASAR integrity validation and the permissive Electron fuses are turned off
+  before the binary is signed. Set `CSC_LINK` and `CSC_KEY_PASSWORD` to sign it
+  (see Releasing below); without them the installer builds unsigned.
 
 ## Tests
 
 ```sh
-npm test               # unit tests: dates, recurrence, reminders, repeat rollover, sky
+npm test               # unit tests: dates, recurrence, reminders, clock changes,
+                       # schema migration, the PDF fixture, repeat rollover, sky
 npm run build && npm run verify:desktop
 ```
 
 `verify:desktop` launches the built app against a throwaway data folder and
 drives the paths a unit test cannot reach: a clicked notification, the tray
-pause, the missed strip, and the backup/restore dialogs. It takes about two and
-a half minutes because it runs a real one-minute countdown.
+pause, the missed strip, filing a real PDF through the folder's file input,
+the page cache and rolling backup on disk, and the backup/restore dialogs. It
+takes about two and a half minutes because it runs a real one-minute countdown.
+
+`npm run notices` regenerates `THIRD_PARTY_NOTICES.md` from the installed
+production packages.
 
 ## Data
 
 Everything is under Electron's user-data folder, `%APPDATA%\Casebook\Casebook\`:
 
 - `data.json` — tasks and settings, written atomically, with a quarantined copy
-  and a last-good backup if the file is ever unreadable.
+  if the file is ever unreadable. Every write carries `meta.schemaVersion` so a
+  later build can migrate it deliberately.
+- `data.json.bak`, `.bak.1`, `.bak.2` — the last three good files, rotated at
+  each launch.
 - `pdfs/` — the filed timetable PDF or image and its rendered page cache.
-- `casebook.log` — the reminder and tray log.
+- `casebook.log` — reminders, tray events, renderer errors and shell crashes,
+  rotated once at 256 KB.
 
 Notes, calendar events, exams, the timetable summary and preferences live in the
 renderer's `localStorage`, which Electron also keeps inside that folder.
@@ -99,10 +110,40 @@ The renderer is sandboxed with context isolation and no Node integration. It
 reaches the shell only through the preload bridge, and every IPC call is
 checked to come from the app's own top-level frame. Navigation and new windows
 are denied; http(s) links open in the default browser, and geolocation is the
-only permission granted. Production HTML carries a Content-Security-Policy
+only permission granted. Location can be switched off in Settings, which stops
+both the OS position request and the IP lookups the dial would otherwise make. Production HTML carries a Content-Security-Policy
 that allows only local assets and the weather/geocoding hosts, and
 `npm run dist:win` additionally embeds ASAR integrity and disables the Node and
 inspector fuses in the executable.
+
+## Releasing
+
+1. Bump `version` in `package.json` and commit it.
+2. Tag the commit `v1.2.3` and push the tag.
+3. CI runs the tests and the renderer build, then `npm run dist:win` and attaches
+   the installer and `SHA256SUMS.txt` to a **draft** GitHub release.
+4. On Windows, run `release/Casebook Setup 1.2.3.exe` from a clean user account
+   once before publishing the draft, and check that the first launch, a filed
+   PDF and a reminder still work.
+
+The app does not phone home for updates. Readers replace it with the installer
+from the release page; the rolling `data.json` copies are untouched by an
+upgrade, and a newer schema is migrated on first read.
+
+### Code signing
+
+The installer is unsigned unless a certificate is configured. `electron-builder`
+reads `CSC_LINK` (a base64 PFX or a path to one) and `CSC_KEY_PASSWORD` from the
+environment; the installer job passes the repository secrets of the same names.
+Without them the build still succeeds and Windows SmartScreen warns on first
+run. The `afterPack` hook hardens the executable before signing, so the
+signature covers the final binary.
+
+## Licences
+
+The app is MIT. The bundled production packages and their full licence texts
+are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is also copied
+beside the packaged app by `npm run dist:win`.
 
 ## Project structure
 
@@ -132,7 +173,9 @@ src/reminders/plan.js          alarm computation (shared with Electron main)
 tests/                         unit tests
 scripts/after-pack.mjs         Electron fuses and ASAR integrity
 scripts/patch-nsis.mjs         NSIS folder-path workaround
-scripts/verify-desktop.mjs     end-to-end desktop check
+scripts/verify-desktop.mjs     end-to-end desktop check, including PDF filing
+scripts/pdf-fixture.mjs        generated one-page PDF for that check
+scripts/third-party-notices.mjs  regenerates THIRD_PARTY_NOTICES.md
 public/fonts/                  the desk's three typefaces
 build/icon.png, build/icon.ico app icons
 ```
@@ -144,8 +187,11 @@ build/icon.png, build/icon.ico app icons
 - Reminders fire only while Casebook is running; a missed one is surfaced the
   next time it opens rather than by the operating system.
 - The PDF viewer renders to canvas, so text cannot be selected or searched.
-- The weather strip contacts Open-Meteo and a public IP geolocation service. It
-  works offline from its cache but says nothing about how old that reading is.
+- The weather strip contacts Open-Meteo and, when location use is on, a public
+  IP geolocation service. It works offline from its cache but says nothing about
+  how old that reading is.
+- There is no automatic updater: a new version is a new installer, and the tray
+  keeps running the old build until it is replaced.
 
 ## Licence
 

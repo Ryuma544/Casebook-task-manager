@@ -18,7 +18,8 @@
     "desktop": "npm run build && electron .",
     "desktop:dev": "electron . --dev",
     "dist:win": "npm run build && node scripts/patch-nsis.mjs && electron-builder --win nsis",
-    "verify:desktop": "node scripts/verify-desktop.mjs"
+    "verify:desktop": "node scripts/verify-desktop.mjs",
+    "notices": "node scripts/third-party-notices.mjs"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
@@ -59,11 +60,18 @@
       "package.json",
       "!node_modules/**/*"
     ],
+    "extraResources": [
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      }
+    ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
         "nsis"
-      ]
+      ],
+      "signAndEditExecutable": true
     },
     "nsis": {
       "oneClick": false,

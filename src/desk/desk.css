@@ -4329,6 +4329,16 @@ html[data-lamp='off'] .desk { filter: brightness(0.86) saturate(0.9); }
   .ambient-window { display: none; }
 }
 
+/* The desk's own switch, not only the Windows setting. */
+html[data-motion="reduced"] .rain-drop { display: none !important; }
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

@@ -104,6 +104,9 @@ export default function SettingsView({
   const rows = [
     { key: 'notifications', label: 'Reminders', hint: 'Toll the small bell when a line falls due.', Icon: Bell },
     { key: 'sound', label: 'Desk sounds', hint: 'Paper, the lamp switch and the room\u2019s quiet ambience.', Icon: Volume2 },
+    { key: 'roomAmbience', label: 'Room ambience', hint: 'Rain, wind and far thunder beneath the desk sounds.', Icon: Volume2 },
+    { key: 'useLocation', label: 'Use my location', hint: 'Let the weather dial ask the OS for a position. Off keeps the last reading and sends nothing.', Icon: MapPin },
+    { key: 'reduceMotion', label: 'Reduce motion', hint: 'Stop the rain and the drifting paper animations.', Icon: Clock },
     { key: 'hour12', label: '12-hour clock', hint: 'Show 4:00 PM rather than 16:00.', Icon: Clock },
     { key: 'showCompleted', label: 'Keep finished lines', hint: 'Leave completed tasks visible on the clipboard.', Icon: ListChecks }
   ]
@@ -217,8 +220,8 @@ export default function SettingsView({
                 </button>
               </div>
               <p className="settings-reset__hint">
-                One JSON file holding every task, note, calendar entry and setting. A rolling
-                copy of the last good data.json is kept at each launch.
+                One JSON file holding every task, note, calendar entry and setting. Three
+                rolling copies of the last good data.json are kept beside it.
               </p>
               {backup.message && <p className="settings-reset__hint" role="status">{backup.message}</p>}
             </div>

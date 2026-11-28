@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  acknowledgeMissed, applyTaskAction, mergeData, openTaskPayload
+  acknowledgeMissed, applyTaskAction, migrateData, mergeData, openTaskPayload,
+  DATA_SCHEMA_VERSION
 } from '../electron/reminder-ops.js'
 
 const NOW = 1_800_000_000_000
@@ -52,6 +53,34 @@ describe('acknowledgeMissed', () => {
   it('is a no-op for an empty id list', () => {
     const tasks = [deskTask()]
     expect(acknowledgeMissed(tasks, [])).toEqual(tasks)
+  })
+})
+
+describe('migrateData', () => {
+  it('fills the file shape and stamps the schema version', () => {
+    const migrated = migrateData({ tasks: [{ id: 't1' }] })
+    expect(migrated.tasks).toHaveLength(1)
+    expect(migrated.pdfs).toEqual([])
+    expect(migrated.settings).toEqual({})
+    expect(migrated.meta.schemaVersion).toBe(DATA_SCHEMA_VERSION)
+  })
+
+  it('repairs junk fields instead of spreading them into the file', () => {
+    const migrated = migrateData({ tasks: 'nope', pdfs: 7, settings: null, meta: 'x' })
+    expect(migrated.tasks).toEqual([])
+    expect(migrated.pdfs).toEqual([])
+    expect(migrated.settings).toEqual({})
+    expect(migrated.meta.schemaVersion).toBe(DATA_SCHEMA_VERSION)
+  })
+
+  it('survives a missing document', () => {
+    expect(migrateData(null).meta.schemaVersion).toBe(DATA_SCHEMA_VERSION)
+  })
+
+  it('does not downgrade a file written by a newer build', () => {
+    const newer = migrateData({ meta: { schemaVersion: 99, note: 'keep me' } })
+    expect(newer.meta.schemaVersion).toBe(99)
+    expect(newer.meta.note).toBe('keep me')
   })
 })
 

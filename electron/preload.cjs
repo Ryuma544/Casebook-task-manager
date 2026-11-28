@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('taskBridge', {
   missed: () => ipcRenderer.invoke('reminders:missed'),
   acknowledgeMissed: (ids) => ipcRenderer.invoke('reminders:acknowledge', ids),
   openLog: () => ipcRenderer.invoke('app:openLog'),
+  // A description of a renderer crash, written to the same log by the shell.
+  log: (level, message) => ipcRenderer.invoke('app:log', level, message),
   saveFile: (options) => ipcRenderer.invoke('file:save', options),
   pickFile: () => ipcRenderer.invoke('file:pick'),
   // Present only when main appends the switch to this frame's argv, which it

@@ -198,7 +198,7 @@ async function locateByNetwork(signal) {
   return null
 }
 
-function useWeather() {
+function useWeather(allowLocation = true) {
   const [weather, setWeather] = useState(() => {
     const cache = readWeatherCache()
     if (cache) {
@@ -255,6 +255,18 @@ function useWeather() {
     async function load() {
       const cache = readWeatherCache()
 
+      // With location switched off, nothing is sent: the dial keeps its last
+      // reading, or says why it has none.
+      if (!allowLocation) {
+        if (!cache) {
+          setWeather({
+            temp: '--', label: 'Location off', kind: 'cloud', place: 'Location is off',
+            latitude: null, longitude: null
+          })
+        }
+        return
+      }
+
       // Start both routes at once: the OS fix is precise but can stall, the IP
       // lookup is coarse but quick.
       const network = locateByNetwork(controller.signal)
@@ -298,7 +310,7 @@ function useWeather() {
       window.clearTimeout(deadline)
       controller.abort()
     }
-  }, [nonce])
+  }, [nonce, allowLocation])
 
   return {
     weather,
@@ -337,7 +349,7 @@ export default function App() {
     try { return localStorage.getItem('tasks-desk-theme') === 'off' ? 'off' : 'on' } catch (error) { return 'on' }
   })
   const deskRef = useRef(null)
-  const { weather } = useWeather()
+  const { weather } = useWeather(prefs.useLocation !== false)
 
   useEffect(() => { saveTasks(tasks) }, [tasks])
   useEffect(() => { saveNotes(notes) }, [notes])
@@ -350,8 +362,35 @@ export default function App() {
   // window and, now and then, far thunder. It stays silent when sounds are off
   // and pauses whenever the window is minimised or hidden in the tray.
   useEffect(() => {
-    setAmbience(weather.kind, prefs.sound && windowVisible)
-  }, [weather.kind, prefs.sound, windowVisible])
+    setAmbience(weather.kind, prefs.sound && prefs.roomAmbience !== false && windowVisible)
+  }, [weather.kind, prefs.sound, prefs.roomAmbience, windowVisible])
+
+  // Reduced motion is written on the root element so CSS can stop the rain and
+  // any other drifting decoration, whether it came from Windows or the desk's
+  // own switch.
+  useEffect(() => {
+    document.documentElement.dataset.motion = prefs.reduceMotion ? 'reduced' : 'full'
+  }, [prefs.reduceMotion])
+
+  // A renderer failure is invisible once the window closes. Send a short
+  // description through the bridge so it lands in casebook.log.
+  useEffect(() => {
+    const log = window.taskBridge?.log
+    if (typeof log !== 'function') return undefined
+    const onError = (event) => {
+      log('error', (event.message || 'renderer error') + ' at ' + (event.filename || 'unknown') + ':' + (event.lineno || 0))
+    }
+    const onRejection = (event) => {
+      const reason = event.reason
+      log('error', 'unhandled rejection: ' + (reason?.stack || reason?.message || String(reason)))
+    }
+    window.addEventListener('error', onError)
+    window.addEventListener('unhandledrejection', onRejection)
+    return () => {
+      window.removeEventListener('error', onError)
+      window.removeEventListener('unhandledrejection', onRejection)
+    }
+  }, [])
 
   // The shell is the only visibility signal: it reports hide, minimise, show
   // and restore (plus the state after load), so there is no Page Visibility
@@ -502,6 +541,7 @@ export default function App() {
 
 
   useGSAP(() => {
+    if (prefs.reduceMotion) return
     gsap.utils.toArray('.rain-drop').forEach((drop, index) => {
       gsap.fromTo(drop,
         { y: -60, opacity: 0 },
@@ -1032,15 +1072,17 @@ export default function App() {
           <span className="ambient-window__clock" />
           <span className="ambient-window__windows" />
         </span>
-        <span className="rain">
-          {RAIN.map((drop) => (
-            <span
-              className="rain-drop"
-              key={drop}
-              style={{ animationDelay: `${(drop % 8) * 0.31 - 1.2}s`, animationDuration: `${2.1 + (drop % 5) * 0.22}s` }}
-            />
-          ))}
-        </span>
+        {!prefs.reduceMotion && (
+          <span className="rain">
+            {RAIN.map((drop) => (
+              <span
+                className="rain-drop"
+                key={drop}
+                style={{ animationDelay: `${(drop % 8) * 0.31 - 1.2}s`, animationDuration: `${2.1 + (drop % 5) * 0.22}s` }}
+              />
+            ))}
+          </span>
+        )}
         <span className="ambient-window__frame" />
       </div>
       <div className="ambient-lamp" aria-hidden="true" />

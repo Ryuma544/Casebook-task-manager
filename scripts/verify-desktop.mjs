@@ -1,5 +1,6 @@
 // End-to-end check for the desktop paths that a normal test cannot reach:
-// a clicked toast, the tray pause, and the export/restore file dialogs.
+// a clicked toast, the tray pause, filing a PDF, and the export/restore file
+// dialogs.
 //
 // It launches the built app with --test-hooks against a throwaway data folder,
 // so nothing here touches the reader's real desk. The hooks do exactly what the
@@ -13,12 +14,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import electronPath from 'electron'
+import { buildOnePagePdf } from './pdf-fixture.mjs'
 
 const PORT = 9231
 const root = path.resolve(import.meta.dirname, '..')
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'casebook-verify-'))
 const dataFile = path.join(tempDir, 'data.json')
 const copyFile = path.join(tempDir, 'copy.json')
+const pdfFile = path.join(tempDir, 'timetable.pdf')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const results = []
 
@@ -62,6 +65,7 @@ const seed = {
   pdfs: []
 }
 fs.writeFileSync(dataFile, JSON.stringify(seed))
+fs.writeFileSync(pdfFile, buildOnePagePdf('Timetable'))
 
 async function targets() {
   const response = await fetch(`http://127.0.0.1:${PORT}/json`)
@@ -114,6 +118,62 @@ async function attempt(expression, tries = 6) {
     }
   }
   throw last
+}
+
+// Chrome DevTools Protocol, for the one thing Runtime.evaluate cannot do: hand
+// a real file to a file input the way the OS file picker would.
+async function cdp(method, params = {}) {
+  const list = await targets()
+  const page = list.find((item) => item.type === 'page')
+  if (!page) throw new Error('no page target')
+  const ws = new WebSocket(page.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+  ws.send(JSON.stringify({ id: 2, method, params }))
+  const reply = await new Promise((resolve) => {
+    ws.onmessage = (event) => {
+      const message = JSON.parse(event.data)
+      if (message.id === 2) resolve(message)
+    }
+  })
+  ws.close()
+  if (reply.error) throw new Error(method + ': ' + reply.error.message)
+  return reply.result
+}
+
+async function setFileInput(selector, file) {
+  // DOM node ids belong to one debugger session, so enable, query and set must
+  // share a single socket. A new connection per call would lose the node.
+  const list = await targets()
+  const page = list.find((item) => item.type === 'page')
+  if (!page) throw new Error('no page target')
+  const ws = new WebSocket(page.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+
+  let nextId = 1
+  const pending = new Map()
+  ws.onmessage = (event) => {
+    const message = JSON.parse(event.data)
+    const waiter = pending.get(message.id)
+    if (!waiter) return
+    pending.delete(message.id)
+    if (message.error) waiter.reject(new Error(message.error.message))
+    else waiter.resolve(message.result)
+  }
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = nextId++
+    pending.set(id, { resolve, reject })
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+
+  try {
+    await send('DOM.enable')
+    const { root } = await send('DOM.getDocument', { depth: -1 })
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    if (!nodeId) throw new Error('no file input matched ' + selector)
+    await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  } finally {
+    ws.close()
+  }
 }
 
 async function waitFor(expression, timeout = 12000) {
@@ -232,6 +292,36 @@ try {
   const resumed = await attempt('window.taskBridge.testHook("tray")')
   check('resume re-arms and restores the menu', resumed?.pausedUntil === 0 &&
     /Pause reminders for 1 hour/.test(menuLabels(resumed)), menuLabels(resumed))
+
+  // --- file a real PDF through the folder's own input -------------------
+  check('the folder offers a file input', await waitFor(
+    '!!document.querySelector(".evidence-folder input[type=file]")'
+  ))
+  await setFileInput('.evidence-folder input[type=file]', pdfFile)
+  check('filing a PDF draws its page', await waitFor(
+    '/Filed 1 page/.test(document.querySelector(".timetable-head__week")?.textContent || "")', 45000
+  ))
+  const drawn = await attempt('(document.querySelector(".timetable-page img") || {}).src || ""')
+  check('the drawn page is an image', String(drawn).startsWith('data:image/jpeg'), String(drawn).slice(0, 24))
+
+  const filed = await attempt('JSON.parse(localStorage.getItem("tasks-desk-timetable-v2") || "null")')
+  check('the summary is stored without the page images',
+    !!filed && /^upload-/.test(filed.id) && filed.pageCount === 1 && !('pages' in filed),
+    filed ? filed.id : 'no summary')
+
+  if (filed?.id) {
+    const cached = await attempt('window.taskBridge.readPages(' + JSON.stringify(filed.id) + ')')
+    check('the drawn pages are cached for the next launch',
+      Array.isArray(cached) && cached.length === 1 &&
+      String(cached[0]?.src || '').startsWith('data:image/jpeg'))
+  }
+
+  const pdfFiles = fs.readdirSync(path.join(tempDir, 'pdfs'))
+  check('the original PDF and its page cache are on disk',
+    pdfFiles.some((name) => name.endsWith('.pdf')) && pdfFiles.some((name) => name.endsWith('.pages.json')),
+    pdfFiles.join(', '))
+  check('data.json carries the schema version', readData().meta?.schemaVersion === 1)
+  check('the launch kept a rolling backup', fs.existsSync(dataFile + '.bak'))
 
   // --- the desk's own countdown ----------------------------------------
   // A real run of the timekeeper: open it, pick the shortest preset, press

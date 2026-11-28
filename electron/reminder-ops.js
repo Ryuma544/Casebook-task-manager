@@ -4,6 +4,26 @@
 
 import { normalizeTask, rollOverTask } from '../src/model.js'
 
+// The data file's shape. Bumping this is how a future build knows that old
+// records need moving; today there is one shape, so migration only fills in
+// the fields every reader expects and stamps the version on the file.
+export const DATA_SCHEMA_VERSION = 1
+
+export function migrateData(input) {
+  const data = input && typeof input === 'object' ? { ...input } : {}
+  if (!Array.isArray(data.tasks)) data.tasks = []
+  if (!Array.isArray(data.pdfs)) data.pdfs = []
+  if (!data.settings || typeof data.settings !== 'object') data.settings = {}
+  const meta = data.meta && typeof data.meta === 'object' ? { ...data.meta } : {}
+  // A file written by a newer build keeps its own version: an older desk must
+  // not pretend it understands a shape it has never seen.
+  if (!Number.isInteger(meta.schemaVersion) || meta.schemaVersion < 1) {
+    meta.schemaVersion = DATA_SCHEMA_VERSION
+  }
+  data.meta = meta
+  return data
+}
+
 // A save from the desk is a patch: it owns `tasks`, and mirrors the two settings
 // the planner reads. Everything else in the file must survive untouched.
 export function mergeData(current, patch) {

@@ -11,7 +11,7 @@ import { buildSchedule, missedTasks, MAX_SCHEDULED } from '../src/reminders/plan
 import { normalizeTask } from '../src/model.js'
 import { fmtFull } from '../src/dates.js'
 import {
-  acknowledgeMissed, applyTaskAction, mergeData, openTaskPayload
+  acknowledgeMissed, applyTaskAction, mergeData, migrateData, openTaskPayload
 } from './reminder-ops.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -73,12 +73,7 @@ function dataDir() {
 function readData() {
   try {
     const raw = fs.readFileSync(dataPath, 'utf8')
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed.tasks)) parsed.tasks = []
-    if (!Array.isArray(parsed.pdfs)) parsed.pdfs = []
-    if (!parsed.meta || typeof parsed.meta !== 'object') parsed.meta = {}
-    if (!parsed.settings || typeof parsed.settings !== 'object') parsed.settings = {}
-    return parsed
+    return migrateData(JSON.parse(raw))
   } catch (error) {
     return { tasks: [], settings: {}, meta: {}, pdfs: [] }
   }
@@ -169,6 +164,24 @@ function logLine(message) {
   }
 }
 
+// Renderer errors are written beside the reminder log. Capped so a loop in a
+// drawing routine cannot fill the disk or drown the lines that matter.
+let rendererLogWindow = 0
+let rendererLogCount = 0
+
+function logRenderer(level, message) {
+  const now = Date.now()
+  if (now - rendererLogWindow > 60000) {
+    rendererLogWindow = now
+    rendererLogCount = 0
+  }
+  if (rendererLogCount >= 60) return false
+  rendererLogCount += 1
+  const text = typeof message === 'string' ? message.slice(0, 2000) : String(message ?? '').slice(0, 2000)
+  logLine('[renderer:' + String(level || 'error').slice(0, 16) + '] ' + text)
+  return true
+}
+
 // The verification driver needs to know a notification was raised without the
 // OS painting it. Only written when the app runs with --test-hooks.
 function recordNotification(payload) {
@@ -180,14 +193,31 @@ function recordNotification(payload) {
   }
 }
 
-// One rolling copy of the last good file, refreshed at each launch. The atomic
-// write protects against a torn file, not against a bad edit or a reset.
+// Rolling copies of the last good file, refreshed at each launch: data.json.bak
+// is the most recent launch, .bak.1 the one before it and .bak.2 the one before
+// that. The atomic write protects against a torn file, not against a bad edit
+// or a reset, so a few generations are kept instead of one.
+const BACKUP_GENERATIONS = 2
+
+function backupPath(generation) {
+  return generation === 0 ? dataPath + '.bak' : dataPath + '.bak.' + generation
+}
+
 function keepLaunchCopy() {
   try {
     if (!fs.existsSync(dataPath)) return
     const raw = fs.readFileSync(dataPath, 'utf8')
     JSON.parse(raw)
-    fs.writeFileSync(dataPath + '.bak', raw)
+    for (let generation = BACKUP_GENERATIONS; generation >= 1; generation -= 1) {
+      const from = backupPath(generation - 1)
+      const to = backupPath(generation)
+      try {
+        if (fs.existsSync(from)) fs.renameSync(from, to)
+      } catch (error) {
+        /* an unwritable old copy must not stop the new one */
+      }
+    }
+    fs.writeFileSync(backupPath(0), raw)
   } catch (error) {
     /* the unreadable case is handled by the quarantine below */
   }
@@ -201,7 +231,9 @@ function writeData(data) {
   const tmp = dataPath + '.tmp'
   const fd = fs.openSync(tmp, 'w')
   try {
-    fs.writeFileSync(fd, JSON.stringify(data))
+    // Every write carries the schema version, so a copy always says which
+    // shape it was written in.
+    fs.writeFileSync(fd, JSON.stringify(migrateData(data)))
     fs.fsyncSync(fd)
   } finally {
     fs.closeSync(fd)
@@ -646,6 +678,10 @@ function registerIpc() {
     return true
   })
 
+  // The renderer cannot write files, but it can describe a crash; the log is
+  // the one place a reader can look after the window has gone.
+  handle('app:log', (_event, level, message) => logRenderer(level, message))
+
   // The driver's side of the app: a toast click, a tray menu item and a file
   // dialog, minus the OS in front of them. Registered only for --test-hooks,
   // and every call still passes the same sender check as the rest of the IPC.
@@ -682,6 +718,10 @@ function registerIpc() {
           }
         case 'dataPath':
           return dataPath
+        case 'backups':
+          return [0, 1, 2]
+            .map((generation) => path.basename(backupPath(generation)))
+            .filter((name) => fs.existsSync(path.join(dataDir(), name)))
         default:
           return null
       }
@@ -801,6 +841,29 @@ function registerIpc() {
 /* --------------------------------------------------------------------------
    Lifecycle
    -------------------------------------------------------------------------- */
+
+/* --------------------------------------------------------------------------
+   Crash diagnostics
+   -------------------------------------------------------------------------- */
+
+function describeError(value) {
+  if (value instanceof Error) return value.stack || value.message
+  if (value && typeof value === 'object') {
+    try { return JSON.stringify(value) } catch (error) { return String(value) }
+  }
+  return String(value ?? 'unknown error')
+}
+
+// A failure inside the shell is written to casebook.log before anything else
+// happens, so "it closed by itself" leaves a line behind.
+process.on('uncaughtException', (error) => logLine('[crash] uncaught exception: ' + describeError(error)))
+process.on('unhandledRejection', (reason) => logLine('[crash] unhandled rejection: ' + describeError(reason)))
+app.on('render-process-gone', (_event, _contents, details) => {
+  logLine('[crash] renderer gone: ' + details.reason + ' (exit ' + details.exitCode + ')')
+})
+app.on('child-process-gone', (_event, details) => {
+  logLine('[crash] ' + details.type + ' process gone: ' + details.reason + ' (exit ' + details.exitCode + ')')
+})
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {

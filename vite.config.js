@@ -45,7 +45,25 @@ export default defineConfig({
     assetsDir: 'assets',
     target: 'es2020',
     sourcemap: false,
-    chunkSizeWarningLimit: 1200
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        // Keep the three largest libraries in their own files. The room needs
+        // three.js on first paint, but pdf.js is only fetched when a PDF is
+        // filed; separating them means an app update does not invalidate the
+        // renderer's cached copy of the whole scene.
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three'
+          // The worker is fetched as its own file on first use; grouping it
+          // with the parser would make every PDF open carry both again.
+          if (id.includes('node_modules/pdfjs-dist') && !id.includes('pdf.worker')) return 'pdf'
+          if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'react'
+          if (id.includes('node_modules/gsap') || id.includes('@gsap')) return 'gsap'
+          if (id.includes('node_modules/motion') || id.includes('node_modules/lucide-react')) return 'ui'
+          return undefined
+        }
+      }
+    }
   },
   server: { port: 5173, strictPort: false, watch: { ignored: ['**/release/**', '**/dist/**'] } }
 })
