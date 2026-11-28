@@ -35,7 +35,6 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
     feed: feed || '',
     latest: null,
     progress: 0,
-    notes: '',
     installerPath: '',
     error: ''
   }
@@ -115,7 +114,6 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
       state: 'ready',
       progress: 100,
       latest: manifest.version,
-      notes: manifest.notes,
       installerPath: finalPath
     })
     log('[update] downloaded ' + manifest.version + ' to ' + finalPath +
@@ -124,7 +122,7 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
     return ready
   }
 
-  async function check({ download: shouldDownload = true } = {}) {
+  async function check() {
     if (!feed) return publish({ state: 'unconfigured' })
     if (busy) return snapshot()
     busy = true
@@ -132,17 +130,9 @@ export function createUpdater({ feedUrl, downloadDir, log = () => {}, onStatus =
       publish({ state: 'checking', error: '' })
       const manifest = await fetchManifest()
       if (compareVersions(manifest.version, app.getVersion()) <= 0) {
-        return publish({ state: 'idle', latest: manifest.version, progress: 0, notes: '' })
+        return publish({ state: 'idle', latest: manifest.version, progress: 0 })
       }
-      publish({
-        state: 'available',
-        latest: manifest.version,
-        notes: manifest.notes,
-        progress: 0,
-        error: ''
-      })
-      if (shouldDownload) return await download(manifest)
-      return snapshot()
+      return await download(manifest)
     } catch (error) {
       const message = shortError(error)
       log('[update] check failed: ' + message)

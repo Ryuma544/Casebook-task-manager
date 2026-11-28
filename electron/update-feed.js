@@ -81,8 +81,6 @@ export function parseManifest(input, feedUrl) {
     file,
     sha256: String(data.sha256).toLowerCase(),
     size,
-    notes: typeof data.notes === 'string' ? data.notes.slice(0, 2000) : '',
-    downloadUrl,
-    manifestUrl: new URL('latest.json', base).href
+    downloadUrl
   }
 }

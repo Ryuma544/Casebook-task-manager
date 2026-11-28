@@ -75,7 +75,7 @@ npm test               # unit tests: dates, recurrence, reminders, clock changes
                        # repeat rollover, sky
 npm run build && npm run verify:desktop
 npm run build && npm run verify:settings   # location, motion, ambience switches
-npm run build && npm run verify:updates    # automatic check against a local feed
+npm run build && npm run verify:updates    # auto check, hash refusal, stub install
 ```
 
 `verify:desktop` launches the built app against a throwaway data folder and

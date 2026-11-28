@@ -36,8 +36,7 @@ const manifest = {
   file: name,
   sha256,
   size: bytes.length,
-  releaseDate: new Date().toISOString(),
-  notes: process.env.CASEBOOK_UPDATE_NOTES || ''
+  releaseDate: new Date().toISOString()
 }
 const target = path.join(releaseDir, 'latest.json')
 fs.writeFileSync(target, JSON.stringify(manifest, null, 2) + '\n')

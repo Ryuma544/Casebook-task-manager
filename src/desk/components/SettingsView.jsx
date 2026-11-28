@@ -100,7 +100,6 @@ export default function SettingsView({
       case 'unconfigured': return version + 'This build has no update feed configured.'
       case 'checking': return 'Checking the update feed…'
       case 'idle': return version + 'Up to date.'
-      case 'available': return 'Version ' + update.latest + ' is available; fetching it…'
       case 'downloading': return 'Downloading version ' + update.latest + ' · ' + (update.progress || 0) + '%'
       case 'ready': return 'Version ' + update.latest + ' is downloaded. Restart to install it.'
       case 'error': return 'The update check failed: ' + (update.error || 'unknown error')

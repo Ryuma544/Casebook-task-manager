@@ -1,11 +1,12 @@
 // Update mechanism, end to end, against a loopback generic feed:
 //   manifest fetched, version compared, installer streamed and SHA-256 checked,
-//   status shown in Settings. It deliberately does not press "Restart and
-//   install", because that would launch a real installer.
+//   a routine save does not push the timer back, a corrupt hash is refused,
+//   and "Restart and install" launches a harmless stub installer as the app
+//   quits. The stub only writes the arguments it was given.
 //
 //   npm run build && npm run verify:updates
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -16,6 +17,7 @@ import electronPath from 'electron'
 const PORT = 9235
 const root = path.resolve(import.meta.dirname, '..')
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'casebook-update-'))
+const stubLog = path.join(tempDir, 'installed.log')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const results = []
 
@@ -24,20 +26,59 @@ function check(name, ok, detail = '') {
   console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' — ' + detail : ''))
 }
 
-// A tiny stand-in installer: enough bytes to exercise streaming and the hash.
-const payload = crypto.randomBytes(96 * 1024)
+// A real Windows executable, compiled from a few lines of C#. It records its
+// arguments and exits; it installs nothing and touches nothing.
+const STUB_SOURCE = `
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+public class CasebookUpdateStub
+{
+    public static void Main(string[] args)
+    {
+        string log = Environment.GetEnvironmentVariable("CASEBOOK_STUB_LOG");
+        if (!string.IsNullOrEmpty(log))
+        {
+            File.WriteAllText(log,
+                "args=" + string.Join(" ", args) + Environment.NewLine +
+                "pid=" + Process.GetCurrentProcess().Id + Environment.NewLine);
+        }
+        Thread.Sleep(1500);
+    }
+}
+`
+
+function buildStub() {
+  const source = path.join(tempDir, 'CasebookUpdateStub.cs')
+  const exe = path.join(tempDir, 'CasebookUpdateStub.exe')
+  fs.writeFileSync(source, STUB_SOURCE)
+  const result = spawnSync('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+    `Add-Type -Path '${source}' -OutputAssembly '${exe}' -OutputType ConsoleApplication`
+  ], { encoding: 'utf8', windowsHide: true })
+  if (result.status !== 0 || !fs.existsSync(exe)) {
+    throw new Error('could not compile the stub installer: ' + (result.stderr || result.stdout))
+  }
+  return exe
+}
+
+const stubExe = buildStub()
+const payload = fs.readFileSync(stubExe)
 const sha256 = crypto.createHash('sha256').update(payload).digest('hex')
 const installerName = 'Casebook-Test-9.9.9.exe'
 const manifest = {
   version: '9.9.9',
   file: installerName,
   sha256,
-  size: payload.length,
-  notes: 'Local feed fixture'
+  size: payload.length
 }
 
 let served = 0
-const server = http.createServer((request, response) => {
+const server = http.createServer()
+
+function serveGood(request, response) {
   if (request.url === '/latest.json') {
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(JSON.stringify(manifest))
@@ -51,7 +92,7 @@ const server = http.createServer((request, response) => {
   }
   response.writeHead(404)
   response.end('not found')
-})
+}
 
 let app = null
 let ws = null
@@ -59,11 +100,17 @@ let ws = null
 try {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const feed = 'http://127.0.0.1:' + server.address().port + '/'
+  server.on('request', serveGood)
   console.log('Local feed: ' + feed)
 
   app = spawn(electronPath, ['.', '--test-hooks', `--remote-debugging-port=${PORT}`], {
     cwd: root,
-    env: { ...process.env, CASEBOOK_USER_DATA: tempDir, CASEBOOK_UPDATE_URL: feed },
+    env: {
+      ...process.env,
+      CASEBOOK_USER_DATA: tempDir,
+      CASEBOOK_UPDATE_URL: feed,
+      CASEBOOK_STUB_LOG: stubLog
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   })
@@ -126,17 +173,26 @@ try {
   ))?.feed === feed)
 
   // Nothing is clicked here: the automatic check runs 30 seconds after the
-  // shell is ready, so reaching `ready` is proof the timer works.
+  // shell is ready, so reaching `ready` is proof the timer works. A save is
+  // made on the way, because every save used to restart the timer.
   const started = Date.now()
   let status = null
+  let savedAt = 0
   while (Date.now() - started < 45000) {
     status = await evaluate('window.taskBridge.updatesStatus()')
     if (status?.state === 'ready' || status?.state === 'error') break
+    if (!savedAt && Date.now() - started > 18000) {
+      savedAt = Date.now()
+      await evaluate('window.taskBridge.save({ tasks: [] })').catch(() => null)
+    }
     await sleep(250)
   }
   check('the background check reaches ready', status?.state === 'ready',
     status ? status.state + ' after ' + Math.round((Date.now() - started) / 1000) + 's' +
       (status.error ? ': ' + status.error : '') : 'no status')
+  check('a routine save does not postpone the check',
+    savedAt > 0 && status?.state === 'ready' && (Date.now() - savedAt) < 20000,
+    savedAt ? Math.round((Date.now() - savedAt) / 1000) + 's after the save' : 'no save was made')
   check('the newer version was found', status?.latest === '9.9.9', status?.latest || '')
   check('the installer was fetched once', served === 1, String(served))
   check('progress finished at 100', status?.progress === 100, String(status?.progress))
@@ -184,6 +240,49 @@ try {
   check('the manual check reads the new feed', served >= 2, String(served))
   check('a mismatched hash is refused', second?.state === 'error',
     second ? second.state + ': ' + (second.error || '') : 'no status')
+  check('the refused update left nothing ready', second?.installerPath === '',
+    second?.installerPath || '')
+
+  // --- restart and install, with the stub ---------------------------------
+  server.removeAllListeners('request')
+  server.on('request', serveGood)
+  await evaluate('[...document.querySelectorAll("button")].find((b) => /check for updates/i.test(b.textContent))?.click()')
+  let recovered = null
+  for (let i = 0; i < 60; i += 1) {
+    recovered = await evaluate('window.taskBridge.updatesStatus()')
+    if (recovered?.state === 'ready' || recovered?.state === 'error') break
+    await sleep(250)
+  }
+  check('the feed recovers after a refused update', recovered?.state === 'ready',
+    recovered ? recovered.state : 'no status')
+  check('the restart button is offered', await waitFor('/Restart and install/.test(document.body.textContent)'))
+
+  fs.rmSync(stubLog, { force: true })
+  // The window closes as the installer is spawned, so the click itself may
+  // never answer; wait for the process's side effects instead.
+  await Promise.race([
+    evaluate('[...document.querySelectorAll("button")].find((b) => /restart and install/i.test(b.textContent))?.click()')
+      .catch(() => null),
+    sleep(3000)
+  ])
+
+  let logText = ''
+  const logDeadline = Date.now() + 20000
+  while (Date.now() < logDeadline && !logText) {
+    try { logText = fs.readFileSync(stubLog, 'utf8') } catch (error) { /* not yet */ }
+    if (!logText) await sleep(250)
+  }
+  check('the stub installer ran', Boolean(logText), logText.trim())
+  check('it was launched as a silent in-place upgrade',
+    /^args=\/S --updated$/m.test(logText), logText.trim())
+
+  let exited = false
+  const exitDeadline = Date.now() + 15000
+  while (Date.now() < exitDeadline) {
+    if (app.exitCode !== null) { exited = true; break }
+    await sleep(250)
+  }
+  check('the app quit for the installer', exited, 'exitCode=' + app.exitCode)
 
   const failures = results.filter((item) => !item.ok)
   console.log('\n' + (results.length - failures.length) + '/' + results.length + ' checks passed')
@@ -197,12 +296,19 @@ try {
   process.exitCode = 1
 } finally {
   try { ws?.close() } catch (error) { /* already closed */ }
-  if (app) {
+  if (app && app.exitCode === null) {
     app.kill()
     await sleep(600)
     spawn('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
     await sleep(1000)
   }
   await new Promise((resolve) => server.close(resolve))
-  fs.rmSync(tempDir, { recursive: true, force: true })
+  // The stub sleeps briefly after writing its log; on Windows its image may
+  // still be mapped while the temp folder is being removed.
+  await sleep(2000)
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
+  } catch (error) {
+    console.log('Could not remove ' + tempDir + ': ' + error.message)
+  }
 }

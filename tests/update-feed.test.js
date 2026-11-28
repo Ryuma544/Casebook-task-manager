@@ -51,7 +51,6 @@ describe('parseManifest', () => {
     const parsed = parseManifest(manifest, feed)
     expect(parsed.version).toBe('1.2.3')
     expect(parsed.downloadUrl).toBe('https://updates.example.com/casebook/Casebook%20Setup%201.2.3.exe')
-    expect(parsed.manifestUrl).toBe('https://updates.example.com/casebook/latest.json')
   })
 
   it('rejects a path instead of a bare installer name', () => {

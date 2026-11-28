@@ -66,6 +66,8 @@ let lastCasebookReplay = 0
 let updater = null
 let updateBootTimer = null
 let updateInterval = null
+// What the schedule was built for, so a routine save cannot re-arm the clock.
+let updateScheduleEnabled = null
 
 /* --------------------------------------------------------------------------
    Data (atomic writes)
@@ -420,7 +422,6 @@ function updateSnapshot() {
     feed: '',
     latest: null,
     progress: 0,
-    notes: '',
     installerPath: '',
     error: ''
   }
@@ -440,7 +441,7 @@ function updateTrayItems() {
   return [{
     label: current.state === 'downloading' ? 'Downloading update ' + current.progress + '%' : 'Check for updates',
     enabled: current.state !== 'downloading',
-    click: () => { updater.check({ download: true }) }
+    click: () => { updater.check() }
   }]
 }
 
@@ -461,6 +462,7 @@ function notifyUpdateReady(status) {
 }
 
 function setupUpdater() {
+  updateScheduleEnabled = null
   updater = createUpdater({
     feedUrl: readUpdateFeed(),
     downloadDir: path.join(app.getPath('userData'), 'updates'),
@@ -476,7 +478,14 @@ function setupUpdater() {
 }
 
 // Automatic checks respect the Settings switch. A manual check always works.
+// The desk saves its tasks often; only a change in the switch may rebuild the
+// schedule, or every save would push the first check another 30 seconds away.
 function scheduleUpdateChecks() {
+  if (!updater?.configured) return
+  const enabled = readData().settings.autoUpdate !== false
+  if (updateScheduleEnabled === enabled) return
+  updateScheduleEnabled = enabled
+
   if (updateBootTimer) {
     clearTimeout(updateBootTimer)
     updateBootTimer = null
@@ -485,13 +494,12 @@ function scheduleUpdateChecks() {
     clearInterval(updateInterval)
     updateInterval = null
   }
-  if (!updater?.configured) return
-  if (readData().settings.autoUpdate === false) return
+  if (!enabled) return
   updateBootTimer = setTimeout(() => {
     updateBootTimer = null
-    updater.check({ download: true })
+    updater.check()
   }, 30000)
-  updateInterval = setInterval(() => updater.check({ download: true }), 6 * 60 * 60 * 1000)
+  updateInterval = setInterval(() => updater.check(), 6 * 60 * 60 * 1000)
 }
 
 /* --------------------------------------------------------------------------
@@ -719,8 +727,11 @@ function registerIpc() {
   handle('data:save', (_event, patch) => {
     const saved = writeData(mergeData(readData(), patch))
     rescheduleFromDisk()
-    // A change to the automatic-update switch takes effect without a restart.
-    scheduleUpdateChecks()
+    // Only the update switch can change the update schedule. Every other save
+    // leaves the timers alone, so the background check is never pushed back.
+    if (patch && patch.settings && Object.prototype.hasOwnProperty.call(patch.settings, 'autoUpdate')) {
+      scheduleUpdateChecks()
+    }
     return saved
   })
 
@@ -800,7 +811,7 @@ function registerIpc() {
   handle('app:log', (_event, level, message) => logRenderer(level, message))
 
   handle('updates:status', () => updateSnapshot())
-  handle('updates:check', () => (updater ? updater.check({ download: true }) : updateSnapshot()))
+  handle('updates:check', () => (updater ? updater.check() : updateSnapshot()))
   handle('updates:install', () => (updater ? updater.install() : { ok: false, reason: 'Updates are not set up.' }))
 
   // The driver's side of the app: a toast click, a tray menu item and a file
