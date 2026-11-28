@@ -54,6 +54,60 @@ export default function SettingsView({
     }
   }
 
+  // The updater lives in the shell; the desk only reads its state and asks it
+  // to check or install. Events arrive on the same channel as reminder actions.
+  const [update, setUpdate] = useState(null)
+  useEffect(() => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.updatesStatus) return undefined
+    let alive = true
+    bridge.updatesStatus()
+      .then((info) => { if (alive) setUpdate(info || null) })
+      .catch(() => { /* leave the block reading the channel */ })
+    const off = bridge.onAction?.((payload) => {
+      if (payload?.type === 'update:status') setUpdate(payload)
+    })
+    return () => {
+      alive = false
+      if (typeof off === 'function') off()
+    }
+  }, [])
+
+  const runUpdateCheck = async () => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    if (!bridge?.checkForUpdates) return
+    setUpdate((current) => ({ ...(current || {}), state: 'checking' }))
+    try {
+      const info = await bridge.checkForUpdates()
+      if (info) setUpdate(info)
+    } catch (error) {
+      setUpdate((current) => ({ ...(current || {}), state: 'error', error: 'The check could not be run.' }))
+    }
+  }
+
+  const installUpdate = async () => {
+    const bridge = typeof window !== 'undefined' ? window.taskBridge : null
+    const result = await bridge?.installUpdate?.()
+    if (result && result.ok === false) {
+      setUpdate((current) => ({ ...(current || {}), state: 'error', error: result.reason }))
+    }
+  }
+
+  const updateLine = (() => {
+    if (!update) return 'Reading the update channel…'
+    const version = update.version ? 'Version ' + update.version + '. ' : ''
+    switch (update.state) {
+      case 'unconfigured': return version + 'This build has no update feed configured.'
+      case 'checking': return 'Checking the update feed…'
+      case 'idle': return version + 'Up to date.'
+      case 'available': return 'Version ' + update.latest + ' is available; fetching it…'
+      case 'downloading': return 'Downloading version ' + update.latest + ' · ' + (update.progress || 0) + '%'
+      case 'ready': return 'Version ' + update.latest + ' is downloaded. Restart to install it.'
+      case 'error': return 'The update check failed: ' + (update.error || 'unknown error')
+      default: return version + 'Update state: ' + update.state
+    }
+  })()
+
   const [backup, setBackup] = useState({ busy: false, message: '' })
 
   const runExport = async () => {
@@ -106,6 +160,7 @@ export default function SettingsView({
     { key: 'sound', label: 'Desk sounds', hint: 'Paper, the lamp switch and the room\u2019s quiet ambience.', Icon: Volume2 },
     { key: 'roomAmbience', label: 'Room ambience', hint: 'Rain, wind and far thunder beneath the desk sounds.', Icon: Volume2 },
     { key: 'useLocation', label: 'Use my location', hint: 'Let the weather dial ask the OS for a position. Off keeps the last reading and sends nothing.', Icon: MapPin },
+    { key: 'autoUpdate', label: 'Install updates automatically', hint: 'Check the feed at launch and every six hours, and fetch a new version in the background.', Icon: Download },
     { key: 'reduceMotion', label: 'Reduce motion', hint: 'Stop the rain and the drifting paper animations.', Icon: Clock },
     { key: 'hour12', label: '12-hour clock', hint: 'Show 4:00 PM rather than 16:00.', Icon: Clock },
     { key: 'showCompleted', label: 'Keep finished lines', hint: 'Leave completed tasks visible on the clipboard.', Icon: ListChecks }
@@ -231,6 +286,25 @@ export default function SettingsView({
             <ScrollText size={14} aria-hidden="true" /> Open the reminder log
           </button>
           <p className="settings-reset__hint">Every alarm that was armed or fired is written beside the data file.</p>
+
+          <div className="settings-backup settings-updates">
+            <div className="settings-backup__row">
+              <button
+                type="button"
+                className="settings-reset settings-reset--quiet"
+                onClick={runUpdateCheck}
+                disabled={!update || ['checking', 'downloading', 'unconfigured'].includes(update.state)}
+              >
+                <Download size={14} aria-hidden="true" /> Check for updates
+              </button>
+              {update?.state === 'ready' && (
+                <button type="button" className="settings-reset settings-reset--quiet" onClick={installUpdate}>
+                  <Power size={14} aria-hidden="true" /> Restart and install
+                </button>
+              )}
+            </div>
+            <p className="settings-reset__hint" role="status">{updateLine}</p>
+          </div>
         </div>
       </div>
 

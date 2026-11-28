@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld('taskBridge', {
   openLog: () => ipcRenderer.invoke('app:openLog'),
   // A description of a renderer crash, written to the same log by the shell.
   log: (level, message) => ipcRenderer.invoke('app:log', level, message),
+  updatesStatus: () => ipcRenderer.invoke('updates:status'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
   saveFile: (options) => ipcRenderer.invoke('file:save', options),
   pickFile: () => ipcRenderer.invoke('file:pick'),
   // Present only when main appends the switch to this frame's argv, which it

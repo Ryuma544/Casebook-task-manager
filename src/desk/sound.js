@@ -371,6 +371,16 @@ function stopAmbience() {
 
 // Start the room for a given sky. Calling it again with the same kind is a
 // no-op, so the effect that owns it can run freely.
+// Read-only state for the verification driver, so a toggle can be checked by
+// what the audio graph is doing rather than by a screenshot of a switch.
+export function ambienceState() {
+  return {
+    running: Boolean(ambience),
+    kind: ambience?.kind || null,
+    context: ambience?.ctx?.state || 'none'
+  }
+}
+
 export function setAmbience(kind = 'cloud', enabled = true) {
   if (!enabled) {
     stopAmbience()

@@ -17,8 +17,12 @@
     "postinstall": "node scripts/patch-nsis.mjs",
     "desktop": "npm run build && electron .",
     "desktop:dev": "electron . --dev",
-    "dist:win": "npm run build && node scripts/patch-nsis.mjs && electron-builder --win nsis",
+    "dist:win": "npm run build && node scripts/write-update-config.mjs && node scripts/patch-nsis.mjs && electron-builder --win nsis",
+    "update:config": "node scripts/write-update-config.mjs",
+    "update:manifest": "node scripts/make-update-manifest.mjs",
     "verify:desktop": "node scripts/verify-desktop.mjs",
+    "verify:settings": "node scripts/verify-settings.mjs",
+    "verify:updates": "node scripts/verify-updates.mjs",
     "notices": "node scripts/third-party-notices.mjs"
   },
   "dependencies": {

@@ -13,6 +13,8 @@ import { fmtFull } from '../src/dates.js'
 import {
   acknowledgeMissed, applyTaskAction, mergeData, migrateData, openTaskPayload
 } from './reminder-ops.js'
+import { createUpdater } from './updater.js'
+import { normalizeFeedUrl } from './update-feed.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isDev = process.argv.includes('--dev')
@@ -61,6 +63,9 @@ let dataPath = ''
 let pdfDir = ''
 let firstShow = true
 let lastCasebookReplay = 0
+let updater = null
+let updateBootTimer = null
+let updateInterval = null
 
 /* --------------------------------------------------------------------------
    Data (atomic writes)
@@ -382,6 +387,114 @@ function applyAction(action, taskId) {
 }
 
 /* --------------------------------------------------------------------------
+   Updates
+   -------------------------------------------------------------------------- */
+
+// A packaged build reads the feed its release was built with; a development
+// run may point at a local feed through the environment.
+function readUpdateFeed() {
+  const fromEnv = normalizeFeedUrl(process.env.CASEBOOK_UPDATE_URL)
+  if (fromEnv) return fromEnv
+  // Written into dist by scripts/write-update-config.mjs at release time and
+  // packaged inside app.asar with the rest of the renderer.
+  const candidates = [
+    path.join(__dirname, '..', 'dist', 'update-config.json'),
+    path.join(process.resourcesPath || '', 'update-config.json')
+  ]
+  for (const file of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+      const url = normalizeFeedUrl(parsed?.url)
+      if (url) return url
+    } catch (error) {
+      /* no feed configured is a normal state */
+    }
+  }
+  return null
+}
+
+function updateSnapshot() {
+  return updater?.snapshot() || {
+    state: 'unconfigured',
+    version: app.getVersion(),
+    feed: '',
+    latest: null,
+    progress: 0,
+    notes: '',
+    installerPath: '',
+    error: ''
+  }
+}
+
+// Only a ready update gets a tray action; checking and downloading report in
+// Settings, where there is room to say what is happening.
+function updateTrayItems() {
+  if (!updater?.configured) return []
+  const current = updater.snapshot()
+  if (current.state === 'ready') {
+    return [{
+      label: 'Restart to install update ' + current.latest,
+      click: () => updater.install()
+    }]
+  }
+  return [{
+    label: current.state === 'downloading' ? 'Downloading update ' + current.progress + '%' : 'Check for updates',
+    enabled: current.state !== 'downloading',
+    click: () => { updater.check({ download: true }) }
+  }]
+}
+
+function notifyUpdateReady(status) {
+  if (!Notification.isSupported()) return
+  if (readData().settings.notifications === false) return
+  const notification = new Notification({
+    title: 'Casebook update ready',
+    body: 'Version ' + status.latest + ' is downloaded. Open the desk to restart.',
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    silent: true
+  })
+  notification.on('click', () => {
+    showWindow()
+    send({ type: 'update:status', ...status })
+  })
+  notification.show()
+}
+
+function setupUpdater() {
+  updater = createUpdater({
+    feedUrl: readUpdateFeed(),
+    downloadDir: path.join(app.getPath('userData'), 'updates'),
+    log: (line) => logLine(line),
+    onStatus: (status) => {
+      send({ type: 'update:status', ...status })
+      updateTray()
+    },
+    onReady: notifyUpdateReady
+  })
+  updateTray()
+  scheduleUpdateChecks()
+}
+
+// Automatic checks respect the Settings switch. A manual check always works.
+function scheduleUpdateChecks() {
+  if (updateBootTimer) {
+    clearTimeout(updateBootTimer)
+    updateBootTimer = null
+  }
+  if (updateInterval) {
+    clearInterval(updateInterval)
+    updateInterval = null
+  }
+  if (!updater?.configured) return
+  if (readData().settings.autoUpdate === false) return
+  updateBootTimer = setTimeout(() => {
+    updateBootTimer = null
+    updater.check({ download: true })
+  }, 30000)
+  updateInterval = setInterval(() => updater.check({ download: true }), 6 * 60 * 60 * 1000)
+}
+
+/* --------------------------------------------------------------------------
    Window, tray
    -------------------------------------------------------------------------- */
 
@@ -522,6 +635,7 @@ function send(payload) {
 function trayMenuTemplate() {
   const paused = pausedUntil > Date.now()
   const next = scheduled[0]
+  const updateItems = updateTrayItems()
   const pausedLabel = 'Paused until ' + new Date(pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   return [
     { label: 'Open Casebook', click: showWindow },
@@ -537,6 +651,7 @@ function trayMenuTemplate() {
       click: () => (pausedUntil > Date.now() ? resumeReminders() : pauseReminders(60))
     },
     { type: 'separator' },
+    ...(updateItems.length ? [...updateItems, { type: 'separator' }] : []),
     {
       label: 'Quit',
       click: () => {
@@ -604,6 +719,8 @@ function registerIpc() {
   handle('data:save', (_event, patch) => {
     const saved = writeData(mergeData(readData(), patch))
     rescheduleFromDisk()
+    // A change to the automatic-update switch takes effect without a restart.
+    scheduleUpdateChecks()
     return saved
   })
 
@@ -681,6 +798,10 @@ function registerIpc() {
   // The renderer cannot write files, but it can describe a crash; the log is
   // the one place a reader can look after the window has gone.
   handle('app:log', (_event, level, message) => logRenderer(level, message))
+
+  handle('updates:status', () => updateSnapshot())
+  handle('updates:check', () => (updater ? updater.check({ download: true }) : updateSnapshot()))
+  handle('updates:install', () => (updater ? updater.install() : { ok: false, reason: 'Updates are not set up.' }))
 
   // The driver's side of the app: a toast click, a tray menu item and a file
   // dialog, minus the OS in front of them. Registered only for --test-hooks,
@@ -905,6 +1026,7 @@ if (!gotLock) {
     registerIpc()
     createWindow()
     if (!isWarmup) createTray()
+    setupUpdater()
     rescheduleFromDisk()
 
     // setTimeout does not survive a suspended machine or a clock change, so

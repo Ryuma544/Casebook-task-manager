@@ -31,7 +31,8 @@ build. Everything stays on the machine — no accounts, no telemetry, no CDN.
   weather (clear, cloud, rain, storm) and a sun or moon that travels the pane.
 - **Settings** — reminders, sound and room ambience, location use, reduced
   motion, the clock, completed tasks, the desk lamp, desk conditions, start at
-  login, backup and restore, the reminder log, and "empty the desk".
+  login, backup and restore, the reminder log, automatic updates, and "empty
+  the desk".
 
 ## Requirements
 
@@ -70,8 +71,11 @@ Writes the NSIS installer to `release/`.   electron-builder downloads its own
 
 ```sh
 npm test               # unit tests: dates, recurrence, reminders, clock changes,
-                       # schema migration, the PDF fixture, repeat rollover, sky
+                       # schema migration, the update feed, the PDF fixture,
+                       # repeat rollover, sky
 npm run build && npm run verify:desktop
+npm run build && npm run verify:settings   # location, motion, ambience switches
+npm run build && npm run verify:updates    # automatic check against a local feed
 ```
 
 `verify:desktop` launches the built app against a throwaway data folder and
@@ -93,6 +97,8 @@ Everything is under Electron's user-data folder, `%APPDATA%\Casebook\Casebook\`:
 - `data.json.bak`, `.bak.1`, `.bak.2` — the last three good files, rotated at
   each launch.
 - `pdfs/` — the filed timetable PDF or image and its rendered page cache.
+- `updates/` — a downloaded installer that passed its SHA-256 check, waiting for
+  a restart.
 - `casebook.log` — reminders, tray events, renderer errors and shell crashes,
   rotated once at 256 KB.
 
@@ -111,7 +117,10 @@ reaches the shell only through the preload bridge, and every IPC call is
 checked to come from the app's own top-level frame. Navigation and new windows
 are denied; http(s) links open in the default browser, and geolocation is the
 only permission granted. Location can be switched off in Settings, which stops
-both the OS position request and the IP lookups the dial would otherwise make. Production HTML carries a Content-Security-Policy
+both the OS position request and the IP lookups the dial would otherwise make.
+Update feeds must be HTTPS (loopback HTTP is accepted only for tests), the
+installer is streamed to a `.part` file, and it is not promoted to a ready
+update until its size and SHA-256 match `latest.json`. Production HTML carries a Content-Security-Policy
 that allows only local assets and the weather/geocoding hosts, and
 `npm run dist:win` additionally embeds ASAR integrity and disables the Node and
 inspector fuses in the executable.
@@ -126,9 +135,30 @@ inspector fuses in the executable.
    once before publishing the draft, and check that the first launch, a filed
    PDF and a reminder still work.
 
-The app does not phone home for updates. Readers replace it with the installer
-from the release page; the rolling `data.json` copies are untouched by an
-upgrade, and a newer schema is migrated on first read.
+### Automatic updates
+
+Set `CASEBOOK_UPDATE_URL` to the directory holding `latest.json` and the
+installer, and `npm run dist:win` bakes it into that build:
+
+```sh
+CASEBOOK_UPDATE_URL=https://example.com/casebook/ npm run dist:win
+npm run update:manifest
+```
+
+`npm run update:manifest` writes `release/latest.json` with the installer's
+name, size and SHA-256. Upload the installer, `latest.json` and
+`SHA256SUMS.txt` to that directory. For GitHub Releases the feed URL is
+`https://github.com/OWNER/REPO/releases/latest/download/`; the installer job
+passes the repository secret `CASEBOOK_UPDATE_URL` and attaches all three.
+
+A packaged app checks 30 seconds after launch and every six hours, downloads in
+the background, and only offers "Restart and install" once the bytes match the
+manifest hash. Nothing installs silently. The **Install updates automatically**
+switch stops the background checks; a manual check still works. Without a feed
+URL the build reports "no update feed configured".
+
+Updates should not be considered trustworthy until the installer is signed; an
+unsigned update is only as good as the HTTPS feed that served it.
 
 ### Code signing
 
@@ -152,6 +182,8 @@ index.html                     app shell
 vite.config.js                 relative base for file:// loading
 vitest.config.js               test runner
 electron/main.js               window, tray, IPC, reminders, atomic data and PDF files
+electron/updater.js            generic-feed check, verified download, install
+electron/update-feed.js        manifest parsing and version comparison
 electron/preload.cjs           contextBridge API (window.taskBridge)
 electron/reminder-ops.js       reminder file operations shared with the shell
 electron/tray.png              tray icon
@@ -174,6 +206,10 @@ tests/                         unit tests
 scripts/after-pack.mjs         Electron fuses and ASAR integrity
 scripts/patch-nsis.mjs         NSIS folder-path workaround
 scripts/verify-desktop.mjs     end-to-end desktop check, including PDF filing
+scripts/verify-settings.mjs    location, reduced-motion and ambience switches
+scripts/verify-updates.mjs     automatic update against a loopback feed
+scripts/write-update-config.mjs  bakes CASEBOOK_UPDATE_URL into dist
+scripts/make-update-manifest.mjs writes release/latest.json
 scripts/pdf-fixture.mjs        generated one-page PDF for that check
 scripts/third-party-notices.mjs  regenerates THIRD_PARTY_NOTICES.md
 public/fonts/                  the desk's three typefaces
@@ -190,8 +226,10 @@ build/icon.png, build/icon.ico app icons
 - The weather strip contacts Open-Meteo and, when location use is on, a public
   IP geolocation service. It works offline from its cache but says nothing about
   how old that reading is.
-- There is no automatic updater: a new version is a new installer, and the tray
-  keeps running the old build until it is replaced.
+- Automatic updates do nothing until a release is built with
+  `CASEBOOK_UPDATE_URL`; this source tree has no feed and no published releases.
+- An update is not installed until the reader presses "Restart and install" (or
+  chooses it from the tray), so a downloaded update can wait indefinitely.
 
 ## Licence
 

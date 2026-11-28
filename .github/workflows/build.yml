@@ -53,7 +53,13 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # The directory holding latest.json and the installer for this
+          # release. For GitHub Releases use
+          # https://github.com/OWNER/REPO/releases/latest/download/
+          CASEBOOK_UPDATE_URL: ${{ secrets.CASEBOOK_UPDATE_URL }}
         run: npm run dist:win
+      - name: Write the update manifest
+        run: npm run update:manifest
       - name: Record whether the installer was signed
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -77,6 +83,7 @@ jobs:
           name: casebook-setup
           path: |
             release/*.exe
+            release/latest.json
             release/SHA256SUMS.txt
           if-no-files-found: error
       # A tag is the release: the installer and its checksum are attached to a
@@ -89,4 +96,5 @@ jobs:
           generate_release_notes: true
           files: |
             release/*.exe
+            release/latest.json
             release/SHA256SUMS.txt

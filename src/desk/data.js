@@ -307,7 +307,9 @@ export const DEFAULT_PREFS = {
   // Reduce motion is offered in the desk as well as honoured from Windows.
   reduceMotion: false,
   // The room tone is part of Desk sounds, but it can be switched off on its own.
-  roomAmbience: true
+  roomAmbience: true,
+  // Background update checks and downloads; a manual check still works when off.
+  autoUpdate: true
 }
 
 // The desk opens empty. Samples left behind by the first build are cleared
@@ -400,7 +402,11 @@ export function savePrefs(prefs) {
   if (bridge?.save) {
     // Only the two preferences the reminder planner reads cross the bridge.
     Promise.resolve(bridge.save({
-      settings: { hour12: Boolean(prefs.hour12), notifications: prefs.notifications !== false }
+      settings: {
+        hour12: Boolean(prefs.hour12),
+        notifications: prefs.notifications !== false,
+        autoUpdate: prefs.autoUpdate !== false
+      }
     })).catch(() => { /* the desk keeps its own copy */ })
   }
 }

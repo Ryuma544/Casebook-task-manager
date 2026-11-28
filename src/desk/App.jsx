@@ -11,7 +11,7 @@ import SettingsView from './components/SettingsView.jsx'
 import DeskProps from './components/DeskProps.jsx'
 import TriFoldFolio from './components/TriFoldFolio.jsx'
 import DeskScene from './components/DeskScene.jsx'
-import { click, lampSwitch, setAmbience } from './sound.js'
+import { click, lampSwitch, setAmbience, ambienceState } from './sound.js'
 import { rollOverTask } from '../model.js'
 import { repeatFromChoice } from './repeat-choice.js'
 import Stopwatch from './components/Stopwatch.jsx'
@@ -391,6 +391,14 @@ export default function App() {
       window.removeEventListener('unhandledrejection', onRejection)
     }
   }, [])
+
+  // Only the driver gets a read-only window onto the audio graph and the live
+  // preferences; a normal launch has no test hook, so this never exists.
+  useEffect(() => {
+    if (typeof window.taskBridge?.testHook !== 'function') return undefined
+    window.__casebookDebug = { ambience: ambienceState, prefs: () => prefs }
+    return () => { delete window.__casebookDebug }
+  }, [prefs])
 
   // The shell is the only visibility signal: it reports hide, minimise, show
   // and restore (plus the state after load), so there is no Page Visibility
