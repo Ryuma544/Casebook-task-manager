@@ -22,6 +22,7 @@
     "update:manifest": "node scripts/make-update-manifest.mjs",
     "verify:desktop": "node scripts/verify-desktop.mjs",
     "verify:settings": "node scripts/verify-settings.mjs",
+    "verify:first-run": "node scripts/verify-first-run.mjs",
     "verify:updates": "node scripts/verify-updates.mjs",
     "verify:packaged-updates": "node scripts/verify-packaged-updates.mjs",
     "measure:idle": "node scripts/measure-idle.mjs",
