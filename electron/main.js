@@ -5,7 +5,6 @@
 import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, screen, session, powerMonitor, globalShortcut, clipboard } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
-import crypto from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { buildSchedule, missedTasks, MAX_SCHEDULED } from '../src/reminders/plan.js'
@@ -16,6 +15,7 @@ import {
 } from './reminder-ops.js'
 import { createUpdater } from './updater.js'
 import { normalizeFeedUrl } from './update-feed.js'
+import { resolveInstallId, rolloutBucket } from './install-id.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isDev = process.argv.includes('--dev')
@@ -62,6 +62,10 @@ let notifyLogPath = ''
 let testDialogPath = null
 let dataPath = ''
 let pdfDir = ''
+// The desk's notes, calendar, exams, timetable and preferences only exist in
+// the renderer's localStorage; this is the last copy it handed the shell, so a
+// rolling backup can hold the whole desk.
+let drawerCache = null
 let firstShow = true
 let lastCasebookReplay = 0
 let updater = null
@@ -201,7 +205,7 @@ function recordNotification(payload) {
   }
 }
 
-// Rolling copies of the last good file, refreshed at each launch: data.json.bak
+// Rolling copies of the last good desk, refreshed at each launch: data.json.bak
 // is the most recent launch, .bak.1 the one before it and .bak.2 the one before
 // that. The atomic write protects against a torn file, not against a bad edit
 // or a reset, so a few generations are kept instead of one.
@@ -211,11 +215,91 @@ function backupPath(generation) {
   return generation === 0 ? dataPath + '.bak' : dataPath + '.bak.' + generation
 }
 
+// The drawer is written to its own small file as it arrives, so a launch-time
+// rotation still has the notes and calendar that belonged to last session.
+function drawerPath() {
+  return path.join(dataDir(), 'drawer.json')
+}
+
+function readDrawerFile() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(drawerPath(), 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch (error) {
+    return null
+  }
+}
+
+function saveDrawerSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return false
+  let raw
+  try {
+    raw = JSON.stringify(snapshot)
+  } catch (error) {
+    return false
+  }
+  // The drawer carries a timetable summary, never PDF bytes; anything this
+  // large is not a desk drawer.
+  if (raw.length > 4 * 1024 * 1024) return false
+  drawerCache = JSON.parse(raw)
+  try {
+    fs.mkdirSync(dataDir(), { recursive: true })
+    const tmp = drawerPath() + '.tmp'
+    fs.writeFileSync(tmp, raw)
+    fs.renameSync(tmp, drawerPath())
+  } catch (error) {
+    /* the in-memory copy still covers this session */
+  }
+  return true
+}
+
+// A copy written by this build is a whole-desk bundle: data.json plus the
+// drawer. A copy from an earlier build is a bare data.json.
+function readBackupFile(file) {
+  let parsed
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    return null
+  }
+  if (parsed && parsed.app === 'casebook' && parsed.data && typeof parsed.data === 'object') {
+    return {
+      data: parsed.data,
+      drawer: parsed.drawer && typeof parsed.drawer === 'object' && !Array.isArray(parsed.drawer)
+        ? parsed.drawer
+        : null
+    }
+  }
+  if (parsed && Array.isArray(parsed.tasks)) return { data: parsed, drawer: null }
+  return null
+}
+
+function writeRollingBackup() {
+  const data = readDataIfPresent()
+  if (!data) return false
+  const bundle = {
+    app: 'casebook',
+    version: 1,
+    at: Date.now(),
+    data,
+    drawer: drawerCache || readDrawerFile() || {}
+  }
+  fs.mkdirSync(dataDir(), { recursive: true })
+  const tmp = backupPath(0) + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify(bundle))
+  fs.renameSync(tmp, backupPath(0))
+  return true
+}
+
 function keepLaunchCopy() {
   try {
     if (!fs.existsSync(dataPath)) return
-    const raw = fs.readFileSync(dataPath, 'utf8')
-    JSON.parse(raw)
+    JSON.parse(fs.readFileSync(dataPath, 'utf8'))
+    // The copy being rotated out is the only on-disk record of the drawer that
+    // went with the previous launch.
+    if (!drawerCache) {
+      drawerCache = readDrawerFile() || readBackupFile(backupPath(0))?.drawer || null
+    }
     for (let generation = BACKUP_GENERATIONS; generation >= 1; generation -= 1) {
       const from = backupPath(generation - 1)
       const to = backupPath(generation)
@@ -225,7 +309,7 @@ function keepLaunchCopy() {
         /* an unwritable old copy must not stop the new one */
       }
     }
-    fs.writeFileSync(backupPath(0), raw)
+    writeRollingBackup()
   } catch (error) {
     /* the unreadable case is handled by the quarantine below */
   }
@@ -425,17 +509,44 @@ function readUpdateConfig() {
   return { url: null, channel: 'stable' }
 }
 
-// A stable bucket keeps a staged rollout from changing under one install.
+// A stable bucket keeps a staged rollout from changing under one install. The
+// id is kept in its own file while data.json is still absent: this runs before
+// the renderer mounts, and writing an empty data.json here would make the desk
+// skip migrating tasks saved in the browser's localStorage.
+function installIdPath() {
+  return path.join(dataDir(), 'install-id')
+}
+
+function readInstallId() {
+  try {
+    return fs.readFileSync(installIdPath(), 'utf8')
+  } catch (error) {
+    return ''
+  }
+}
+
+function writeInstallId(id) {
+  try {
+    fs.mkdirSync(dataDir(), { recursive: true })
+    const tmp = installIdPath() + '.tmp'
+    fs.writeFileSync(tmp, id + '\n')
+    fs.renameSync(tmp, installIdPath())
+    return true
+  } catch (error) {
+    return false
+  }
+}
+
 function updateRolloutBucket() {
   try {
-    const data = readData()
-    let id = data.meta?.updateId
-    if (!id) {
-      id = crypto.randomUUID()
-      data.meta = { ...(data.meta || {}), updateId: id }
+    const data = readDataIfPresent()
+    const resolved = resolveInstallId({ data, sidecar: readInstallId() })
+    if (resolved.writeSidecar) writeInstallId(resolved.id)
+    if (resolved.writeData) {
+      data.meta = { ...(data.meta || {}), updateId: resolved.id }
       writeData(data)
     }
-    return crypto.createHash('sha256').update(String(id)).digest().readUInt32BE(0) % 100
+    return rolloutBucket(resolved.id)
   } catch (error) {
     return 0
   }
@@ -590,27 +701,34 @@ function restoreBackup(generation) {
     return { ok: false, reason: 'That backup does not exist.' }
   }
   const file = backupPath(index)
-  let parsed
-  try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch (error) {
-    return { ok: false, reason: 'That backup could not be read.' }
-  }
-  if (!parsed || !Array.isArray(parsed.tasks)) {
+  const copy = readBackupFile(file)
+  if (!copy) return { ok: false, reason: 'That backup could not be read.' }
+  if (!Array.isArray(copy.data.tasks)) {
     return { ok: false, reason: 'That backup is not a Casebook data file.' }
   }
   try {
-    if (fs.existsSync(dataPath)) fs.copyFileSync(dataPath, dataPath + '.before-restore')
+    if (fs.existsSync(dataPath)) {
+      const current = readDataIfPresent()
+      if (current) {
+        fs.writeFileSync(dataPath + '.before-restore', JSON.stringify({
+          app: 'casebook', version: 1, at: Date.now(), data: current,
+          drawer: drawerCache || readDrawerFile() || {}
+        }))
+      }
+    }
   } catch (error) {
     /* a failed safety copy must not stop the requested restore */
   }
-  if (!writeData(migrateData(parsed))) {
+  if (!writeData(migrateData(copy.data))) {
     return { ok: false, reason: 'The current file is unreadable, so nothing was replaced.' }
   }
   rescheduleFromDisk()
   send({ type: 'resume', tasksChanged: true })
   logLine('[data] restored backup ' + path.basename(file))
-  return { ok: true }
+  // The drawer can only be written by the desk. It is handed back with the
+  // restored file so the notes, calendar and timetable the confirmation
+  // names are put back too, not just the tasks in data.json.
+  return { ok: true, drawer: copy.drawer }
 }
 
 // A short, task-free description for support. Task titles, notes and PDFs are
@@ -881,6 +999,7 @@ function handle(channel, listener) {
 function registerIpc() {
   handle('data:load', () => readData())
   handle('data:backups', () => backupInfo())
+  handle('data:drawer', (_event, snapshot) => saveDrawerSnapshot(snapshot))
   handle('data:restoreBackup', (_event, generation) => restoreBackup(generation))
   handle('app:diagnostics', () => {
     const text = diagnosticsText()
@@ -1036,8 +1155,7 @@ function registerIpc() {
             .filter((name) => fs.existsSync(path.join(dataDir(), name)))
         case 'backupNow':
           try {
-            fs.copyFileSync(dataPath, backupPath(0))
-            return true
+            return writeRollingBackup()
           } catch (error) {
             return false
           }

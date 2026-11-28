@@ -173,9 +173,25 @@ try {
   ))
 
   // --- backups -----------------------------------------------------------
-  check('a backup can be listed', (await evaluate(
-    'window.taskBridge.testHook("backupNow")'
-  )) === true)
+  // The rolling copy has to hold the whole desk. Notes and calendar entries
+  // only exist in localStorage, and the confirmation promises both are
+  // replaced, so the shell is handed the drawer and the copy carries it.
+  const seeded = await evaluate(`(async () => {
+    const ok = await window.taskBridge.saveDrawer({
+      'tasks-desk-notes-v2': [{ id: 'note-keep', title: 'KEEP', body: 'in the copy', rotation: 0, tone: 'cream' }],
+      'tasks-desk-events-v2': [{ id: 'event-keep', title: 'Hearing', at: 1 }]
+    })
+    return ok ? window.taskBridge.testHook('backupNow') : false
+  })()`)
+  check('a backup is made from the whole desk', seeded === true)
+  let rolling = null
+  try {
+    rolling = JSON.parse(fs.readFileSync(path.join(tempDir, 'data.json.bak'), 'utf8'))
+  } catch (error) { /* reported below */ }
+  check('the rolling copy is a whole-desk bundle',
+    rolling?.app === 'casebook' && Array.isArray(rolling?.data?.tasks) &&
+      rolling?.drawer?.['tasks-desk-notes-v2']?.[0]?.id === 'note-keep',
+    rolling ? Object.keys(rolling.drawer || {}).join(',') : 'no copy on disk')
   // The list is read when Settings mounts, as it is in normal use.
   await send('Page.reload')
   check('the desk comes back after the backup', await waitFor('!!document.querySelector(".desk")', 20000))
@@ -183,6 +199,9 @@ try {
     await waitFor('!!document.querySelector(".settings-backup__item")'))
   const restored = await evaluate('window.taskBridge.restoreBackup(0)')
   check('a backup restores through the shell', restored?.ok === true, restored?.reason || '')
+  check('the restore hands back every note and entry it replaces',
+    restored?.drawer?.['tasks-desk-notes-v2']?.[0]?.id === 'note-keep' &&
+      restored?.drawer?.['tasks-desk-events-v2']?.[0]?.id === 'event-keep')
 
   // --- diagnostics -------------------------------------------------------
   await evaluate('[...document.querySelectorAll("button")].find((b) => /copy diagnostics/i.test(b.textContent))?.click()')

@@ -100,8 +100,14 @@ Everything is under Electron's user-data folder, `%APPDATA%\Casebook\Casebook\`:
 - `data.json` — tasks and settings, written atomically, with a quarantined copy
   if the file is ever unreadable. Every write carries `meta.schemaVersion` so a
   later build can migrate it deliberately.
-- `data.json.bak`, `.bak.1`, `.bak.2` — the last three good files, rotated at
-  each launch.
+- `data.json.bak`, `.bak.1`, `.bak.2` — the last three good desks, rotated at
+  each launch. Each is a whole-desk bundle: the data file plus the notes,
+  calendar, exams, timetable and preferences the desk sent from localStorage.
+- `drawer.json` — that localStorage half of the desk, kept current by the
+  renderer so a launch-time copy never has to guess it.
+- `install-id` — the stable id behind the staged-rollout bucket; kept apart from
+  `data.json` so the first launch never creates an empty data file before the
+  desk has migrated a browser-saved one.
 - `pdfs/` — the filed timetable PDF or image and its rendered page cache.
 - `updates/` — a downloaded installer that passed its SHA-256 check, waiting for
   a restart.

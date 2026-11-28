@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Bell, Volume2, Clock, ListChecks, Lamp, FileText, MapPin, Trash2, ShieldCheck, ClipboardList, FolderOpen, Timer, Power, Download, Upload, ScrollText, Copy, RotateCcw } from 'lucide-react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import { fmtBriefDate } from '../data.js'
+import { fmtBriefDate, restoreDrawer } from '../data.js'
 import { canMoveFiles, exportDesk, importDesk } from '../backup.js'
 
 function Toggle({ checked, onChange, label }) {
@@ -178,6 +178,9 @@ export default function SettingsView({
         setBackup({ busy: false, message: result?.reason || 'Nothing was restored.' })
         return
       }
+      // The tasks came back in the file; the notes, calendar and timetable live
+      // in localStorage, so the shell hands them back for the desk to write.
+      if (result.drawer) restoreDrawer(result.drawer)
       // The in-memory desk is stale now; read it back from the restored file.
       window.location.reload()
     } catch (error) {

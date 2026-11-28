@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld('taskBridge', {
   skipUpdate: () => ipcRenderer.invoke('updates:skip'),
   diagnostics: () => ipcRenderer.invoke('app:diagnostics'),
   backups: () => ipcRenderer.invoke('data:backups'),
+  // The notes, calendar, exams and timetable only live in localStorage; hand
+  // them to the shell so a rolling copy can hold the whole desk.
+  saveDrawer: (snapshot) => ipcRenderer.invoke('data:drawer', snapshot),
   restoreBackup: (generation) => ipcRenderer.invoke('data:restoreBackup', generation),
   saveFile: (options) => ipcRenderer.invoke('file:save', options),
   pickFile: () => ipcRenderer.invoke('file:pick'),

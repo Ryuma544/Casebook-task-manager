@@ -18,7 +18,7 @@ import Stopwatch from './components/Stopwatch.jsx'
 import ReminderAlert from './components/ReminderAlert.jsx'
 import {
   loadDesk, saveTasks, saveNotes, savePrefs, saveTimetable, saveEvents,
-  saveExams, saveScheduleEvents, resetDesk, reloadTasks,
+  saveExams, saveScheduleEvents, resetDesk, reloadTasks, drawerSnapshot,
   blankTimetable, prepareTimetablePdf, prepareImageTimetable, renderPdfPagesFromSource, MAX_TIMETABLE_PAGES,
   withTimeout, uid, atTime, startOfDay
 } from './data.js'
@@ -357,6 +357,18 @@ export default function App() {
   useEffect(() => { saveEvents(events) }, [events])
   useEffect(() => { saveExams(exams) }, [exams])
   useEffect(() => { saveScheduleEvents(scheduleEvents) }, [scheduleEvents])
+
+  // The shell's rolling copies carry the whole desk, so it needs the half only
+  // the renderer can read. Debounced: notes save on every keystroke and one
+  // send a second is plenty for a launch-time copy.
+  useEffect(() => {
+    const send = typeof window !== 'undefined' ? window.taskBridge?.saveDrawer : null
+    if (typeof send !== 'function') return undefined
+    const timer = setTimeout(() => {
+      Promise.resolve(send(drawerSnapshot())).catch(() => { /* the next change sends again */ })
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [tasks, notes, prefs, events, exams, scheduleEvents, timetable, view])
 
   // The room's ambience follows the sky: rain on the glass, wind at the
   // window and, now and then, far thunder. It stays silent when sounds are off
