@@ -1335,6 +1335,19 @@ if (!gotLock) {
       callback(locationPermission(permission))
     })
 
+    // Start with Windows is on by default the first time the desk runs. A
+    // marker keeps that decision from being repeated after the reader has
+    // chosen otherwise; an explicit "off" in the data file is also respected.
+    try {
+      const marker = path.join(app.getPath('userData'), 'start-at-login-default-set')
+      if (!fs.existsSync(marker) && bootData?.settings?.startAtLogin !== false) {
+        app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true })
+        fs.writeFileSync(marker, '1')
+      }
+    } catch (error) {
+      logLine('[start-at-login] default could not be set: ' + error.message)
+    }
+
     registerIpc()
     createWindow()
     if (!isWarmup) createTray()

@@ -65,8 +65,8 @@ body {
   background: var(--wood-deep);
   color: var(--parchment);
   font-family: var(--serif);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: subpixel-antialiased;
+  text-rendering: auto;
 }
 
 button, input, textarea { font: inherit; }

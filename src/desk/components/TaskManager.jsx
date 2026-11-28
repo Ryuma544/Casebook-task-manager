@@ -37,7 +37,7 @@ function nextHourTime() {
 }
 
 function blankDraft() {
-  return { title: '', date: localDate(), time: nextHourTime(), note: '', urgent: false, lead: '0', repeat: 'never' }
+  return { title: '', date: localDate(), time: nextHourTime(), note: '', urgent: false, lead: '1440', repeat: 'never' }
 }
 
 function draftToTimestamp(date, time) {
@@ -577,6 +577,8 @@ export default function TaskManager({
                     <option value="5">5 min before</option>
                     <option value="10">10 min before</option>
                     <option value="30">30 min before</option>
+                    <option value="60">1 hour before</option>
+                    <option value="1440">1 day before</option>
                   </select>
                 </label>
                 <label className="task-composer__field task-composer__field--repeat">

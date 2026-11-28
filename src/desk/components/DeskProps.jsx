@@ -34,22 +34,6 @@ function FeatherPen() {
   )
 }
 
-function StickyNote({ note, delay, className, onOpen }) {
-  return (
-    <button
-      type="button"
-      className={'sticky-note ' + className + ' sticky-note--' + note.tone}
-      style={{ '--tilt': note.rotation + 'deg', '--delay': delay }}
-      onClick={onOpen}
-      aria-label={'Open notes: ' + note.title}
-    >
-      <span className="sticky-note__pin" aria-hidden="true" />
-      <span className="sticky-note__title">{note.title}</span>
-      <span className="sticky-note__body">{note.body}</span>
-    </button>
-  )
-}
-
 export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen = false }) {
   const propsRef = useRef(null)
   const { contextSafe } = useGSAP({ scope: propsRef })
@@ -65,30 +49,8 @@ export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen 
     })
   })
 
-  const left = notes[0]
-  const right = notes[1]
-
   return (
     <div className="desk-props" ref={propsRef} aria-label="Desk objects">
-      {left && (
-        <div
-          className="prop-slot prop-slot--sticky-left"
-          onPointerEnter={(event) => lift(event, true)}
-          onPointerLeave={(event) => lift(event, false)}
-        >
-          <StickyNote note={left} delay="0" className="sticky-note--left" onOpen={onOpenNotes} />
-        </div>
-      )}
-      {right && (
-        <div
-          className="prop-slot prop-slot--sticky-right"
-          onPointerEnter={(event) => lift(event, true)}
-          onPointerLeave={(event) => lift(event, false)}
-        >
-          <StickyNote note={right} delay=".08" className="sticky-note--right" onOpen={onOpenNotes} />
-        </div>
-      )}
-
       {!folioOpen && (
         <div className="prop-slot prop-slot--clock">
           <Stopwatch sound={sound} />

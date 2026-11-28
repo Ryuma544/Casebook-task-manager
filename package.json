@@ -52,6 +52,7 @@
   "build": {
     "appId": "app.casebook.desktop",
     "productName": "Casebook",
+    "compression": "store",
     "directories": {
       "output": "release"
     },

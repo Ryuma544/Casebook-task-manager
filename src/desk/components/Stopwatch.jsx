@@ -92,8 +92,8 @@ export default function Stopwatch({ sound = true }) {
         // A beep is inaudible when the window is hidden in the tray, so the
         // countdown also raises an OS notification.
         window.taskBridge?.notify?.({
-          title: 'Timer finished',
-          body: 'The countdown on the desk has run out.'
+          title: 'Timer ran out',
+          body: 'The timer ran out.'
         })
         return
       }

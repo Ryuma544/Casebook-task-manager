@@ -341,7 +341,7 @@ try {
 
   const beforeRun = await attempt('window.taskBridge.testHook("notifications")')
   check('no timer notification before the countdown runs',
-    !(Array.isArray(beforeRun) && beforeRun.some((item) => item.title === 'Timer finished')))
+    !(Array.isArray(beforeRun) && beforeRun.some((item) => item.title === 'Timer ran out')))
 
   await attempt('[...document.querySelectorAll(".timekeeper__preset")].find(b => /1 min/i.test(b.textContent))?.click()')
   check('the preset sets a minute', await waitFor(
@@ -356,7 +356,7 @@ try {
   let rung = false
   while (Date.now() - countStart < 95000) {
     const list = await attempt('window.taskBridge.testHook("notifications")')
-    if (Array.isArray(list) && list.some((item) => item.title === 'Timer finished')) {
+    if (Array.isArray(list) && list.some((item) => item.title === 'Timer ran out')) {
       rung = true
       break
     }
