@@ -12,6 +12,7 @@
 import { animate, motion, useMotionValue, useTransform } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { folioClose, folioOpen } from '../sound.js'
+import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 const FOLD_EASE = [0.25, 0.9, 0.3, 1]
 const TILT_EASE = [0.22, 1, 0.36, 1]
@@ -44,11 +45,6 @@ const OPEN = {
   scale: 1
 }
 
-function reducedMotion() {
-  return typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-}
-
 export default function TriFoldFolio({
   leftContent,
   centerContent,
@@ -70,6 +66,7 @@ export default function TriFoldFolio({
   }, [controlled, open])
   const [isClosing, setIsClosing] = useState(false)
 
+  const reduceMotion = useReduceMotion()
   const running = useRef([])
   const firstMount = useRef(true)
 
@@ -173,7 +170,7 @@ export default function TriFoldFolio({
     if (isOpen) folioOpen(sound)
     else folioClose(sound)
 
-    if (reducedMotion()) {
+    if (reduceMotion) {
       stopAll()
       const target = isOpen ? OPEN : CLOSED
       leftY.set(target.leftY)

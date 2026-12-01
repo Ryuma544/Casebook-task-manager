@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { daylightAt, seasonFor, sunPlacement, sunTimes } from '../sky.js'
+import { duckAmbience, pocketLatch, pocketRing, pocketSnap } from '../sound.js'
+import { timekeeper, useTimekeeperAlarm } from './TimekeeperState.jsx'
 import { createPocketWatch, watchEnvironment } from './pocketWatchModel.js'
-import cskLogoUrl from '../assets/csk-logo.svg'
-import whistlePoduUrl from '../assets/whistle-podu.webp'
+import { SEASON_TINT, buildWindowView } from './windowView.js'
 
 // ============================================================================
 // The room behind the casebook.
@@ -34,85 +35,10 @@ const NOTE_TONES = { cream: '#e8d7b2', manila: '#d8c08c', sage: '#cfceb0', blush
 // upright (positive is clockwise).
 const WEATHER_ANGLE = { sun: 58, cloud: 18, rain: -22, snow: -38, storm: -62 }
 
-// The sky behind the window through the day. Each stop is a zenith and horizon
-// colour; drawSky() interpolates between them and greys the lot for bad weather.
-const SKY_STOPS = [
-  { h: 0, top: '#060c1b', bottom: '#16223a' },
-  { h: 5, top: '#0e1730', bottom: '#35405c' },
-  { h: 6.5, top: '#4c5f86', bottom: '#d9986e' },
-  { h: 9, top: '#7d9ab7', bottom: '#cfd9dc' },
-  { h: 15, top: '#7a9ab8', bottom: '#d4dade' },
-  { h: 18, top: '#55617f', bottom: '#e0a26a' },
-  { h: 19.5, top: '#2c3350', bottom: '#a86a4b' },
-  { h: 21, top: '#0b1224', bottom: '#1c2839' },
-  { h: 24, top: '#060c1b', bottom: '#16223a' }
-]
-
-const WEATHER_SHADE = { sun: 1, cloud: 0.8, rain: 0.62, snow: 0.88, storm: 0.45 }
-const WEATHER_TINT = { cloud: '#9aa5ad', rain: '#6d7883', snow: '#cfd9de', storm: '#4c565e' }
 const WEATHER_CLEAR = { sun: 1, cloud: 0.45, rain: 0.15, snow: 0.4, storm: 0.08 }
 const WEATHER_DIM = { sun: 1, cloud: 0.8, rain: 0.6, snow: 0.72, storm: 0.45 }
 const WINDOW_NIGHT = new THREE.Color('#41608f')
 const WINDOW_DAY = new THREE.Color('#cfd9e2')
-
-// A season's own cast on the daytime sky, so the window reads differently in
-// June and December even on a clear day.
-const SEASON_TINT = {
-  spring: '#a8c39a',
-  summer: '#e6c88f',
-  autumn: '#c48b4a',
-  winter: '#8fa3b8'
-}
-
-// `daylight` is the real figure for the reader's place and date, computed from
-// the sun's own times: the canvas must shade dawn and dusk by that, not by a
-// fixed pair of hours.
-function drawSky(ctx, w, h, hour, kind, season, daylight) {
-  let from = SKY_STOPS[0]
-  let to = SKY_STOPS[1]
-  for (let i = 0; i < SKY_STOPS.length - 1; i += 1) {
-    if (hour >= SKY_STOPS[i].h && hour <= SKY_STOPS[i + 1].h) {
-      from = SKY_STOPS[i]
-      to = SKY_STOPS[i + 1]
-      break
-    }
-  }
-  const span = Math.max(0.001, to.h - from.h)
-  const t = THREE.MathUtils.clamp((hour - from.h) / span, 0, 1)
-  const top = new THREE.Color(from.top).lerp(new THREE.Color(to.top), t)
-  const bottom = new THREE.Color(from.bottom).lerp(new THREE.Color(to.bottom), t)
-  const light = THREE.MathUtils.clamp(Number.isFinite(daylight) ? daylight : 0.5, 0, 1)
-  const shade = WEATHER_SHADE[kind] ?? 0.8
-  const seasonalHex = SEASON_TINT[season]
-  if (seasonalHex) {
-    const seasonal = new THREE.Color(seasonalHex)
-    const amount = 0.22 * light
-    top.lerp(seasonal, amount)
-    bottom.lerp(seasonal, amount * 1.35)
-  }
-  const tintHex = WEATHER_TINT[kind]
-  if (tintHex) {
-    const tint = new THREE.Color(tintHex)
-    const amount = 0.26 * (0.25 + light * 0.75)
-    top.lerp(tint, amount)
-    bottom.lerp(tint, amount * 1.25)
-  }
-  top.multiplyScalar(shade)
-  bottom.multiplyScalar(shade)
-
-  const gradient = ctx.createLinearGradient(0, 0, 0, h)
-  gradient.addColorStop(0, '#' + top.getHexString())
-  gradient.addColorStop(0.7, '#' + bottom.getHexString())
-  gradient.addColorStop(1, '#' + bottom.clone().lerp(top, 0.3).getHexString())
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, w, h)
-
-  const haze = ctx.createLinearGradient(0, h * 0.6, 0, h)
-  haze.addColorStop(0, 'rgba(255, 246, 226, 0)')
-  haze.addColorStop(1, 'rgba(255, 240, 214, ' + (0.05 + light * 0.14) + ')')
-  ctx.fillStyle = haze
-  ctx.fillRect(0, 0, w, h)
-}
 
 function drawWeatherFace(ctx, w, h, weather) {
   const cx = w / 2
@@ -600,216 +526,17 @@ function buildWindow() {
   addBar(0.16, height, 0.22, -width / 2, 0, 0.08)
   addBar(0.16, height, 0.22, width / 2, 0, 0.08)
 
-  // mullions
-  addBar(0.075, height, 0.12, 0, 0, 0.05, trimMat)
-  addBar(width, 0.06, 0.12, 0, height * 0.16, 0.05, trimMat)
-  addBar(width, 0.06, 0.12, 0, -height * 0.16, 0.05, trimMat)
+  // One upright and a single transom near the head of the frame. The old pair
+  // of mid-rails ran straight across the bowl, so a dark bar read as the night
+  // sky cutting into the stands.
+  addBar(0.07, height, 0.12, 0, 0, 0.05, trimMat)
+  addBar(width, 0.06, 0.12, 0, height * 0.36, 0.05, trimMat)
 
   // sill
   const sill = addBar(width + 0.5, 0.1, 0.42, 0, -height / 2 - 0.06, 0.18, trimMat)
   sill.castShadow = true
 
   return { group, glass, glassMat }
-}
-
-// ------------------------------------------------------------- the stadium
-// M. A. Chidambaram Stadium at Chepauk, Chennai: the oval field with its
-// pitch, the steep tiers of seats, the white canopies over the stands and the
-// four floodlight towers, seen from the room across the rooftops.
-function buildStadium() {
-  const group = new THREE.Group()
-
-  const fieldTexture = canvasTexture(512, 512, (ctx, w, h) => {
-    const cx = w / 2
-    const cy = h / 2
-    ctx.fillStyle = '#2f6b3d'
-    ctx.fillRect(0, 0, w, h)
-    for (let i = 0; i < 10; i += 1) {
-      ctx.beginPath()
-      ctx.arc(cx, cy, 26 + i * 25, 0, Math.PI * 2)
-      ctx.strokeStyle = i % 2 ? 'rgba(255, 255, 255, 0.045)' : 'rgba(0, 0, 0, 0.055)'
-      ctx.lineWidth = 25
-      ctx.stroke()
-    }
-    ctx.beginPath()
-    ctx.arc(cx, cy, 242, 0, Math.PI * 2)
-    ctx.strokeStyle = 'rgba(240, 242, 226, 0.85)'
-    ctx.lineWidth = 3
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.arc(cx, cy, 150, 0, Math.PI * 2)
-    ctx.setLineDash([9, 9])
-    ctx.strokeStyle = 'rgba(244, 246, 236, 0.32)'
-    ctx.lineWidth = 2
-    ctx.stroke()
-    ctx.setLineDash([])
-
-    ctx.save()
-    ctx.translate(cx, cy)
-    const pitch = ctx.createLinearGradient(-17, 0, 17, 0)
-    pitch.addColorStop(0, '#c2ab7f')
-    pitch.addColorStop(0.5, '#d8c49a')
-    pitch.addColorStop(1, '#bfa77a')
-    ctx.fillStyle = pitch
-    ctx.fillRect(-17, -46, 34, 92)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
-    ctx.lineWidth = 2
-    ctx.strokeRect(-17, -46, 34, 92)
-    ctx.beginPath()
-    ctx.moveTo(-17, -27)
-    ctx.lineTo(17, -27)
-    ctx.moveTo(-17, 27)
-    ctx.lineTo(17, 27)
-    ctx.stroke()
-    for (const side of [-1, 1]) {
-      for (let i = -1; i <= 1; i += 1) {
-        ctx.fillStyle = '#f2ecda'
-        ctx.fillRect(i * 3 - 1, side * 40 - 1.5, 1.8, 5)
-      }
-    }
-    ctx.restore()
-
-    const vignette = ctx.createRadialGradient(cx, cy, w * 0.3, cx, cy, w * 0.52)
-    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)')
-    vignette.addColorStop(1, 'rgba(0, 0, 0, 0.26)')
-    ctx.fillStyle = vignette
-    ctx.fillRect(0, 0, w, h)
-  })
-  const field = new THREE.Mesh(
-    new THREE.CircleGeometry(1.02, 80),
-    new THREE.MeshStandardMaterial({ map: fieldTexture, roughness: 0.95, metalness: 0 })
-  )
-  field.rotation.x = -Math.PI / 2
-  field.scale.set(1.28, 1, 1)
-  field.position.y = 0.025
-  field.receiveShadow = true
-  group.add(field)
-
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x8f8576, roughness: 0.92 })
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0x345574, roughness: 0.88, side: THREE.DoubleSide })
-  const seatRows = new THREE.MeshStandardMaterial({ color: 0xd7c9a9, roughness: 0.9, side: THREE.DoubleSide })
-  const tiers = [
-    [1.04, 1.2, 0.02, 0.17],
-    [1.2, 1.38, 0.19, 0.2],
-    [1.38, 1.58, 0.39, 0.22],
-    [1.58, 1.78, 0.61, 0.24]
-  ]
-  for (const [inner, outer, base, height] of tiers) {
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(outer, inner, height, 80, 1, true), seatMat)
-    wall.scale.set(1.28, 1, 1)
-    wall.position.y = base + height / 2
-    wall.receiveShadow = true
-    group.add(wall)
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(outer, 0.012, 4, 90), seatRows)
-    lip.rotation.x = -Math.PI / 2
-    lip.scale.set(1.28, 1, 1)
-    lip.position.y = base + height
-    group.add(lip)
-  }
-
-  const facade = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.94, 1.9, 0.82, 80, 1, true),
-    // Lit, not glowing: an unlit facade stayed bright yellow all night and
-    // washed out any difference between day and dark.
-    new THREE.MeshStandardMaterial({ color: 0xfff603, roughness: 0.68 })
-  )
-  facade.scale.set(1.28, 1, 1)
-  facade.position.y = 0.41
-  group.add(facade)
-
-  // the pale canopies that give Chepauk its look
-  const canopyMaterial = new THREE.MeshStandardMaterial({ color: 0xeeeae0, roughness: 0.6, metalness: 0.04, side: THREE.DoubleSide })
-  const columnMaterial = new THREE.MeshStandardMaterial({ color: 0xe6e2d8, roughness: 0.6 })
-  const canopies = 16
-  for (let i = 0; i < canopies; i += 1) {
-    const angle = (i / canopies) * Math.PI * 2
-    const holder = new THREE.Group()
-    holder.position.set(Math.cos(angle) * 1.62 * 1.28, 0, Math.sin(angle) * 1.62)
-    holder.rotation.y = -angle
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.035, 0.72), canopyMaterial)
-    panel.position.y = 0.96
-    panel.rotation.z = -0.16
-    holder.add(panel)
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.24, 8), columnMaterial)
-    column.position.set(0.27, 0.85, 0)
-    holder.add(column)
-    group.add(holder)
-  }
-
-  // the near wall, painted CSK yellow and carrying the two pieces of club art
-  const WALL_YELLOW = '#fff603'
-  const muralTexture = canvasTexture(1024, 512, (ctx, w, h) => {
-    ctx.fillStyle = WALL_YELLOW
-    ctx.fillRect(0, 0, w, h)
-  })
-
-  const mural = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.952, 1.952, 0.7, 32, 1, true, -0.46, 0.92),
-    new THREE.MeshBasicMaterial({ map: muralTexture })
-  )
-  mural.scale.set(1.28, 1, 1)
-  mural.position.y = 0.44
-  group.add(mural)
-
-  // repaint the wall whenever one of the two artworks arrives
-  const muralCtx = muralTexture.image.getContext('2d')
-  const art = [
-    { url: cskLogoUrl, x: 48, y: 104, w: 366, h: 302 },
-    { url: whistlePoduUrl, x: 560, y: 52, w: 408, h: 408 }
-  ]
-  const paintMural = () => {
-    muralCtx.fillStyle = WALL_YELLOW
-    muralCtx.fillRect(0, 0, 1024, 512)
-    for (const { image, x, y, w, h } of art) {
-      if (image.complete && image.naturalWidth) muralCtx.drawImage(image, x, y, w, h)
-    }
-    muralTexture.needsUpdate = true
-  }
-  for (const piece of art) {
-    piece.image = new Image()
-    piece.image.onload = paintMural
-    piece.image.src = piece.url
-  }
-
-  // four floodlight towers
-  const lampCanvas = document.createElement('canvas')
-  lampCanvas.width = 128
-  lampCanvas.height = 96
-  const lampCtx = lampCanvas.getContext('2d')
-  lampCtx.fillStyle = '#1b1a16'
-  lampCtx.fillRect(0, 0, 128, 96)
-  for (let row = 0; row < 4; row += 1) {
-    for (let col = 0; col < 6; col += 1) {
-      const x = 16 + col * 19
-      const y = 16 + row * 19
-      const bulb = lampCtx.createRadialGradient(x, y, 0, x, y, 8)
-      bulb.addColorStop(0, 'rgba(255, 250, 226, 1)')
-      bulb.addColorStop(0.5, 'rgba(255, 226, 160, 0.7)')
-      bulb.addColorStop(1, 'rgba(255, 210, 130, 0)')
-      lampCtx.fillStyle = bulb
-      lampCtx.beginPath()
-      lampCtx.arc(x, y, 8, 0, Math.PI * 2)
-      lampCtx.fill()
-    }
-  }
-  const lampTexture = new THREE.CanvasTexture(lampCanvas)
-  lampTexture.colorSpace = THREE.SRGBColorSpace
-  const lampMats = []
-  for (const [x, z] of [[-2.0, -1.4], [2.0, -1.4], [-2.0, 1.4], [2.0, 1.4]]) {
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 1.42, 8), concrete)
-    mast.position.set(x, 0.71, z)
-    group.add(mast)
-    const lampMat = new THREE.MeshStandardMaterial({
-      map: lampTexture, emissive: 0xffe9c0, emissiveMap: lampTexture, emissiveIntensity: 0.2, roughness: 0.5
-    })
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.05), lampMat)
-    panel.position.set(x, 1.46, z)
-    panel.lookAt(0, 1.2, 0)
-    group.add(panel)
-    lampMats.push(lampMat)
-  }
-
-  return { group, lampMats }
 }
 
 function buildRain() {
@@ -890,12 +617,24 @@ export default function DeskScene({
   onOpenFolio,
   onOpenNotes,
   onOpenStopwatch,
+  watchRef,
+  timekeeperOpen = false,
+  sound = true,
   reduceMotion = false
 }) {
   const canvasRef = useRef(null)
   const tooltipRef = useRef(null)
   const folioRef = useRef(null)
-  const stateRef = useRef({ lampOn, active, notes, reduceMotion })
+  const soundRef = useRef(sound)
+  const alarmRinging = useTimekeeperAlarm()
+  const answeredAlarm = useRef(false)
+  const stateRef = useRef({
+    lampOn,
+    active,
+    notes,
+    reduceMotion,
+    ringing: alarmRinging && !timekeeperOpen
+  })
   const callbacksRef = useRef({ onToggleLamp, onOpenFolio, onOpenNotes, onOpenStopwatch })
   const applyNotesRef = useRef(null)
   const applyWeatherRef = useRef(null)
@@ -927,10 +666,39 @@ export default function DeskScene({
     folioRef.current?.(Boolean(folioOpen))
   }, [folioOpen])
 
+  // The case opens the cover, and so does an alarm nobody has answered yet.
+  // The effect below and the scene's first pose both ask this one question, so a
+  // restored alarm cannot arrive shut while a live one springs.
+  const coverShouldOpen = () => Boolean(timekeeperOpen) || (alarmRinging && !answeredAlarm.current)
+
+  // The case decides the cover, with one exception: an unanswered alarm springs
+  // it open and leaves it open until the case has been raised once. After that
+  // the ordinary rule is back — shutting the case shuts the lid — and the watch
+  // rings on behind it, which is all a shut watch has to say.
+  useEffect(() => {
+    const caseOpen = Boolean(timekeeperOpen)
+    if (!alarmRinging) answeredAlarm.current = false
+    else if (caseOpen) answeredAlarm.current = true
+    const wasRinging = stateRef.current.ringing
+    stateRef.current.ringing = alarmRinging && !caseOpen
+    // The label under the pointer was written for a watch that was ringing.
+    // Once it has been answered it is a lie, and emptying the region also stops
+    // a screen reader from reading it out again.
+    if (wasRinging && !stateRef.current.ringing && tooltipRef.current) {
+      tooltipRef.current.style.opacity = '0'
+      tooltipRef.current.textContent = ''
+    }
+    watchRef?.current?.(coverShouldOpen())
+  }, [timekeeperOpen, alarmRinging, watchRef])
+
   useEffect(() => {
     weatherRef.current = weather
     applyWeatherRef.current?.(weather)
   }, [weather])
+
+  useEffect(() => {
+    soundRef.current = sound
+  }, [sound])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -1059,137 +827,19 @@ export default function DeskScene({
     windowGroup.position.set(-2.68, 2.36, -3.62)
     scene.add(windowGroup)
 
-    // The sky behind the stadium, repainted as the hour and the weather change.
-    const skyCanvas = document.createElement('canvas')
-    skyCanvas.width = 256
-    skyCanvas.height = 256
-    const skyCtx = skyCanvas.getContext('2d')
+    // The view through the glass: sky, stars, sun, moon, cloud and the stadium,
+    // built as one diorama so nothing up there can cross the stands.
     const initialDate = new Date()
     const initialHour = initialDate.getHours() + initialDate.getMinutes() / 60
     const initialLat = Number.isFinite(weather?.latitude) ? weather.latitude : 51.5
     const initialLon = Number.isFinite(weather?.longitude) ? weather.longitude : -0.13
-    const initialSun = sunTimes(initialDate, initialLat, initialLon)
-    drawSky(
-      skyCtx, 256, 256, initialHour, weather?.kind || 'cloud',
-      seasonFor(initialDate, initialLat), daylightAt(initialHour, initialSun)
-    )
-    const skyTexture = new THREE.CanvasTexture(skyCanvas)
-    skyTexture.colorSpace = THREE.SRGBColorSpace
-    const skyPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 9),
-      new THREE.MeshBasicMaterial({ map: skyTexture, fog: false, depthWrite: false })
-    )
-    // Behind the stadium, not level with it, so the sky shows above the stands.
-    skyPlane.position.set(-2.68, 2.35, -7.8)
-    scene.add(skyPlane)
-
-    // soft cloud banks drifting over the roofs
-    const cloudTexture = canvasTexture(256, 160, (ctx, w, h) => {
-      ctx.clearRect(0, 0, w, h)
-      for (let i = 0; i < 9; i += 1) {
-        const x = w * (0.15 + Math.random() * 0.7)
-        const y = h * (0.35 + Math.random() * 0.35)
-        const r = w * (0.1 + Math.random() * 0.16)
-        const blob = ctx.createRadialGradient(x, y, r * 0.1, x, y, r)
-        blob.addColorStop(0, 'rgba(255,255,255,0.7)')
-        blob.addColorStop(0.55, 'rgba(240,244,248,0.28)')
-        blob.addColorStop(1, 'rgba(230,238,244,0)')
-        ctx.fillStyle = blob
-        ctx.beginPath()
-        ctx.arc(x, y, r, 0, Math.PI * 2)
-        ctx.fill()
-      }
+    const view = buildWindowView({
+      hour: initialHour,
+      kind: weather?.kind || 'cloud',
+      season: seasonFor(initialDate, initialLat),
+      daylight: daylightAt(initialHour, sunTimes(initialDate, initialLat, initialLon))
     })
-    const clouds = []
-    for (let i = 0; i < 5; i += 1) {
-      const material = new THREE.SpriteMaterial({ map: cloudTexture, transparent: true, opacity: 0, depthWrite: false, fog: false })
-      const sprite = new THREE.Sprite(material)
-      sprite.position.set(-5.3 + i * 1.15, 3.05 + Math.random() * 0.8, -5.5)
-      sprite.scale.set(2.6 + Math.random() * 1.2, 1.05 + Math.random() * 0.5, 1)
-      sprite.userData.speed = 0.015 + Math.random() * 0.02
-      sprite.userData.reset = -6.4 - Math.random() * 2
-      scene.add(sprite)
-      clouds.push(sprite)
-    }
-
-    // sun and moon
-    const discTexture = canvasTexture(128, 128, (ctx, w, h) => {
-      const glow = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2)
-      glow.addColorStop(0, 'rgba(255,255,255,1)')
-      glow.addColorStop(0.32, 'rgba(255,255,255,0.85)')
-      glow.addColorStop(0.54, 'rgba(255,255,255,0.2)')
-      glow.addColorStop(1, 'rgba(255,255,255,0)')
-      ctx.fillStyle = glow
-      ctx.fillRect(0, 0, w, h)
-    })
-    // A soft-edged disc with a glow behind it. A flat circle read as a hard
-    // blob on a grey sky; the same radial texture as the glow, drawn normally,
-    // gives a hazy sun that fades at its edge instead.
-    const sunDisc = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: discTexture, color: 0xfff3d0, transparent: true, opacity: 0, depthWrite: false, fog: false
-    }))
-    sunDisc.scale.set(0.55, 0.55, 1)
-    scene.add(sunDisc)
-    const sun = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: discTexture, color: 0xffd8a0, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending
-    }))
-    sun.scale.set(1.5, 1.5, 1)
-    sun.position.set(-2.4, 3.4, -5.5)
-    scene.add(sun)
-    const moon = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: discTexture, color: 0xdce8fb, transparent: true, opacity: 0, depthWrite: false, fog: false
-    }))
-    moon.scale.set(0.8, 0.8, 1)
-    moon.position.set(-3.3, 3.5, -5.4)
-    scene.add(moon)
-
-    // stars on the clear nights
-    const starPositions = new Float32Array(200 * 3)
-    for (let i = 0; i < 200; i += 1) {
-      starPositions[i * 3] = -5.2 + Math.random() * 5.1
-      starPositions[i * 3 + 1] = 1.5 + Math.pow(Math.random(), 0.8) * 2.6
-      starPositions[i * 3 + 2] = -5.35
-    }
-    const starGeometry = new THREE.BufferGeometry()
-    starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3))
-    const starMaterial = new THREE.PointsMaterial({ color: 0xdbe6ff, size: 0.035, transparent: true, opacity: 0, depthWrite: false, fog: false })
-    const stars = new THREE.Points(starGeometry, starMaterial)
-    scene.add(stars)
-
-    const stadium = buildStadium()
-    stadium.group.position.set(-2.68, 0.62, -5.6)
-    stadium.group.scale.setScalar(0.82)
-    scene.add(stadium.group)
-
-    // the ground the stadium stands in
-    const groundTexture = canvasTexture(512, 512, (ctx, w, h) => {
-      ctx.fillStyle = '#3a332b'
-      ctx.fillRect(0, 0, w, h)
-      for (let i = 0; i < 2600; i += 1) {
-        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255, 226, 180, 0.03)' : 'rgba(0, 0, 0, 0.06)'
-        ctx.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 6, 2 + Math.random() * 4)
-      }
-      for (let i = 0; i < 16; i += 1) {
-        ctx.strokeStyle = 'rgba(20, 16, 12, 0.45)'
-        ctx.lineWidth = 1.5
-        ctx.beginPath()
-        const y = Math.random() * h
-        ctx.moveTo(0, y)
-        ctx.lineTo(w, y + (Math.random() - 0.5) * 20)
-        ctx.stroke()
-      }
-    })
-    groundTexture.wrapS = THREE.RepeatWrapping
-    groundTexture.wrapT = THREE.RepeatWrapping
-    groundTexture.repeat.set(5, 4)
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 12),
-      new THREE.MeshStandardMaterial({ map: groundTexture, color: 0x8d7d69, roughness: 1 })
-    )
-    ground.rotation.x = -Math.PI / 2
-    ground.position.set(-2.68, 0.92, -9.8)
-    scene.add(ground)
-
+    scene.add(view.group)
 
     const rain = buildRain()
     rain.lines.position.z = -4.02
@@ -1352,10 +1002,34 @@ export default function DeskScene({
     let folioTarget = 0
     let folioMix = 0
     let folioTimer = 0
-    let watchClickedAt = -100
+    let watchOpenAt = -Infinity
+    let watchCloseAt = -Infinity
+    let watchOpened = false
     let watchTimer = 0
+    let nextRingAt = 0
+    let lidOpenFrom = 0
+    let lidCloseFrom = Math.PI
     let folioOpening = false
     folioRef.current = (open) => { folioTarget = open ? 1 : 0 }
+
+    // The case and the watch are one mechanism: raising either springs the
+    // cover off its catch, and putting the case away latches it shut again.
+    if (watchRef) watchRef.current = (open) => {
+      window.clearTimeout(watchTimer)
+      if (open) {
+        if (watchOpened) return
+        watchOpened = true
+        lidOpenFrom = Number.isFinite(lid.rotation.x) ? lid.rotation.x : 0
+        watchOpenAt = performance.now() * 0.001
+        pocketSnap(soundRef.current)
+      } else {
+        if (!watchOpened) return
+        watchOpened = false
+        lidCloseFrom = lid.rotation.x
+        watchCloseAt = performance.now() * 0.001
+        pocketLatch(soundRef.current)
+      }
+    }
 
     // ------------------------------------------------------- pocket watch
     // The same watch the timekeeper panel displays, laid face up on the table
@@ -1363,24 +1037,41 @@ export default function DeskScene({
     // dial toward you, then the timekeeper opens.
     const {
       group: watch,
-      caseGroup: watchCase,
       gears,
       hourHand,
       minuteHand,
       secondGroup,
       glint,
       glintMat,
-      ripple,
-      rippleMat
+      lid
     } = createPocketWatch()
     watch.position.set(1.62, TABLE_Y, 1.02)
     watch.rotation.y = -0.45
     scene.add(watch)
 
+    // The case effect above runs before this scene exists, so a cover that is
+    // already up when the room arrives — an alarm that finished while the desk
+    // was shut, or a case left standing — has to start there. There is no
+    // spring to hear and no transition left to wait for.
+    if (coverShouldOpen()) {
+      watchOpened = true
+      // finite on purpose: the settle below multiplies a decay by a sine, and
+      // an infinite age would hand NaN to the cover's rotation
+      watchOpenAt = -10
+      lid.rotation.x = Math.PI
+    }
+
     // a cool glint light where the viewer sits, so the silver case reads
     const watchFill = new THREE.PointLight(0xd9e4ff, 1.1, 3.4, 1.6)
     watchFill.position.set(1.25, 2.4, 2.3)
     scene.add(watchFill)
+
+    // The cover carries its own warm light while the alarm rings, so a lid that
+    // springs open in a dark room still reads from across it. It rides with the
+    // watch, so the glow hops with the rattle.
+    const alarmLight = new THREE.PointLight(0xffb877, 0, 1, 2)
+    alarmLight.position.set(0, 0.26, 0.06)
+    watch.add(alarmLight)
 
     // ------------------------------------------------------------- the lamp
     const lamp = new THREE.Group()
@@ -1714,6 +1405,8 @@ export default function DeskScene({
         let label = root.userData.label
         if (root.userData.action === 'lamp') {
           label = stateRef.current.lampOn ? 'Lamp — turn the light off' : 'Lamp — turn the light on'
+        } else if (root.userData.action === 'watch' && stateRef.current.ringing) {
+          label = 'Silence the alarm'
         }
         setTooltip(label, event.clientX, event.clientY)
       } else {
@@ -1742,7 +1435,10 @@ export default function DeskScene({
       if (action === 'lamp') callbacks.onToggleLamp?.()
       else if (action === 'folio') {
         // Let the leather covers swing out first, then hand over to the paper.
-        if (folioMix < 0.35 && !folioOpening) {
+        // Reduced motion has no swing to wait for, so the paper comes at once.
+        if (stateRef.current.reduceMotion) {
+          callbacks.onOpenFolio?.()
+        } else if (folioMix < 0.35 && !folioOpening) {
           folioOpening = true
           folioTarget = 1
           folioTimer = window.setTimeout(() => {
@@ -1754,10 +1450,22 @@ export default function DeskScene({
         }
       }
       else if (action === 'watch') {
-        // The case lifts and turns first; the timekeeper sheet follows it in.
-        watchClickedAt = performance.now() * 0.001
+        // The first tap is a press on the crown: the lid springs back off the
+        // dial, and once it is lying open the timekeeper sheet follows. After
+        // that the watch is already open, so a tap just brings the sheet back.
         window.clearTimeout(watchTimer)
-        watchTimer = window.setTimeout(() => callbacksRef.current.onOpenStopwatch?.(), 560)
+        // A tap on a ringing watch is the answer to it: the alarm clears where
+        // it lies and the cover latches, without the case being raised.
+        if (stateRef.current.ringing) {
+          timekeeper.resetTimer()
+          return
+        }
+        if (watchOpened) callbacks.onOpenStopwatch?.()
+        else {
+          watchRef?.current?.(true)
+          // the case follows the lid, and gives up if the tap is undone again
+          watchTimer = window.setTimeout(() => callbacksRef.current.onOpenStopwatch?.(), 440)
+        }
       }
       else if (action === 'notes') callbacks.onOpenNotes?.()
     }
@@ -1842,8 +1550,7 @@ export default function DeskScene({
       const skyKey = Math.floor(hour * 60) + '|' + kind + '|' + season
       if (skyKey !== lastSkyKey) {
         lastSkyKey = skyKey
-        drawSky(skyCtx, 256, 256, hour, kind, season, daylight)
-        skyTexture.needsUpdate = true
+        view.repaint(hour, kind, season, daylight)
       }
       if (season !== lastSeason) {
         lastSeason = season
@@ -1881,41 +1588,41 @@ export default function DeskScene({
       // rides off the top edge of the window.
       // The sweep is narrower than the pane: a wider arc carried the disc past
       // the frame, where it showed through the wall beside the window.
-      sunDisc.position.set(
-        -2.68 + (sunPos.arc - 0.5) * 2,
-        2.45 + sunPos.height * 0.3,
-        -3.68
+      view.sunDisc.position.set(
+        -3.6 + (sunPos.arc - 0.5) * 1.6,
+        1.75 + sunPos.height * 1.3,
+        -7.74
       )
       // Sunny means the sun itself is on the glass; cloud, rain and storm hide
       // it behind the weather, and it is gone once it is below the horizon.
       // The disc fades over its first fifth of brightness: a threshold made it
       // pop in and out at the edges of the day.
       const sunShown = daylight > 0.01 ? sunPos.height * clearness : 0
-      sun.position.copy(sunDisc.position)
+      view.sun.position.copy(view.sunDisc.position)
       // The core follows the same figure, softened: a hazy sun through cloud, a
       // bright one in clear air, almost nothing in a storm. Cloud lifts it a
       // little, or it vanishes into a grey sky instead of showing through.
-      sunDisc.material.opacity = Math.min(1, sunShown * 1.8)
-      sun.material.opacity = sunShown * 0.8
-      sun.scale.setScalar(1.3 + 0.7 * clearness)
+      view.sunDisc.material.opacity = Math.min(1, sunShown * 1.8)
+      view.sun.material.opacity = sunShown * 0.8
+      view.sun.scale.setScalar(1.9 + 1 * clearness)
       // The night is the moon's day: sunset to sunrise, wrapped past midnight.
       const nightLength = Math.max(0.5, 24 - (today.sunset - today.sunrise))
       const nightHour = hour >= today.sunset ? hour : hour + 24
       const moonPos = sunPlacement(nightHour, {
         sunrise: today.sunset, sunset: today.sunset + nightLength, polar: null
       })
-      moon.position.set(
-        -2.68 + (moonPos.arc - 0.5) * 1.9,
-        2.5 + moonPos.height * 0.26,
-        -3.68
+      view.moon.position.set(
+        -3.6 + (moonPos.arc - 0.5) * 1.4,
+        1.8 + moonPos.height * 1.2,
+        -7.73
       )
-      moon.material.opacity = (1 - daylight) * clearness * 0.95
-      stars.material.opacity = Math.pow(1 - daylight, 2) * (kind === 'sun' ? 1 : kind === 'cloud' ? 0.3 : 0.06) * 0.9
+      view.moon.material.opacity = (1 - daylight) * clearness * 0.95
+      view.stars.material.opacity = Math.pow(1 - daylight, 2) * (kind === 'sun' ? 1 : kind === 'cloud' ? 0.3 : 0.06) * 0.9
 
       // clouds thicken and thin with the weather
       const cloudTarget = { sun: 0.1, cloud: 0.72, rain: 0.86, snow: 0.7, storm: 1 }[kind] ?? 0.6
       const cloudTint = 0.42 + daylight * 0.52
-      for (const cloud of clouds) {
+      for (const cloud of view.clouds) {
         cloud.material.opacity += (cloudTarget * (0.5 + daylight * 0.5) - cloud.material.opacity) * Math.min(1, dt * 1.6)
         cloud.material.color.setScalar(cloudTint)
         if (!still) {
@@ -1926,7 +1633,7 @@ export default function DeskScene({
 
       // the floodlights come up as the light goes
       const nightness = 1 - daylight
-      for (const lampMat of stadium.lampMats) lampMat.emissiveIntensity = 0.18 + nightness * 1.9
+      for (const lampMat of view.lampMats) lampMat.emissiveIntensity = 0.18 + nightness * 1.9
 
       // rain over the glass, heavier in a storm
       const rainy = kind === 'rain' || kind === 'storm'
@@ -1976,28 +1683,64 @@ export default function DeskScene({
       minuteHand.rotation.z = -(minutes / 60) * Math.PI * 2
       hourHand.rotation.z = -(hours / 12) * Math.PI * 2
 
-      const clickAge = elapsed - watchClickedAt
-      const clickOn = !still && clickAge >= 0 && clickAge < 0.9
-      const clickLift = clickOn ? Math.sin((clickAge / 0.9) * Math.PI) : 0
-      const clickFade = clickOn ? 1 - clickAge / 0.9 : 0
-      watchCase.position.y = 0.045 + clickLift * 0.16
-      watchCase.rotation.x = -Math.PI / 2 + clickLift * 1.15
-      watchCase.rotation.z = Math.sin(clickAge * 13) * 0.05 * clickFade + clickLift * 0.55
-      watch.rotation.y = -0.45 + clickLift * 0.3
-      glintMat.opacity = 0.14 + clickLift * 0.55
-      glint.rotation.z = 0.35 + clickLift * 0.7
-      for (const gear of gears) gear.rotation.z += dt * gear.userData.speed * (1 + clickLift * 9)
-      const rippleAge = clickOn ? clickAge / 0.9 : 1
-      ripple.visible = clickOn
-      rippleMat.opacity = clickOn ? (1 - rippleAge) * 0.5 : 0
-      ripple.scale.setScalar(0.6 + rippleAge * 3.4)
+      // The cover is a mechanism, not a tween. Opening: the bow is pressed, the
+      // catch lets go and the spring throws the cover back past the hinge in
+      // one hard beat, then it rocks down onto the felt. Shutting: it falls
+      // under its own weight, the latch takes it, and it shivers once. Both
+      // start from wherever the cover actually is, so a change of mind mid-way
+      // is a change of direction rather than a jump.
+      if (still) {
+        lid.rotation.x = watchOpened ? Math.PI : 0
+      } else if (watchOpened) {
+        const trip = Math.max(0, elapsed - watchOpenAt - 0.05)
+        const thrown = Math.min(trip / 0.18, 1)
+        // the spring comes off its stop hard, which is what a sprung cover does
+        const open = 1 - Math.pow(1 - thrown, 4)
+        const rockAge = Math.max(0, trip - 0.18)
+        // it overshoots onto the felt, fetches up against the case, and settles
+        const rock = Math.exp(-rockAge * 9) * Math.sin(rockAge * 22) * 0.03
+        lid.rotation.x = lidOpenFrom + (Math.PI - lidOpenFrom) * (open + rock * open)
+      } else {
+        const fall = Math.min(Math.max(0, elapsed - watchCloseAt) / 0.2, 1)
+        const shut = Math.pow(fall, 1.7)
+        // clamped: before the watch is ever touched the age is unbounded, and
+        // an infinite settle would multiply zero decay by a NaN sine
+        const settle = Math.min(Math.max(0, elapsed - watchCloseAt - 0.2), 3)
+        const shiver = Math.exp(-settle * 14) * Math.sin(settle * 38) * 0.03
+        lid.rotation.x = lidCloseFrom * Math.max(0, (1 - shut) + shiver * fall)
+      }
+      // the dial catches the lamplight as the cover clears it
+      glintMat.opacity = 0.14 * (lid.rotation.x / Math.PI)
+      glint.rotation.z = 0.35 + (lid.rotation.x / Math.PI) * 0.5
+      for (const gear of gears) gear.rotation.z += dt * gear.userData.speed
+
+      // A finished timer rings the watch where it lies: the rattle of the
+      // hammer, a buzz off the felt and a rock on its edge, for as long as the
+      // alarm stands. The case shows the alarm itself when it is up, so the
+      // ringing is the shut room's. Reduced motion keeps the sound and drops
+      // the shake.
+      const ringing = stateRef.current.ringing
+      if (ringing && elapsed >= nextRingAt) {
+        pocketRing(soundRef.current)
+        nextRingAt = elapsed + 0.3
+      } else if (!ringing) {
+        nextRingAt = 0
+      }
+      const buzz = ringing && !still ? Math.sin(elapsed * 35) : 0
+      watch.position.y = TABLE_Y + Math.abs(buzz) * 0.012
+      watch.rotation.z = buzz * 0.02
+      duckAmbience(ringing)
+      const darkness = 1 - Math.max(daylight, lampMix)
+      alarmLight.intensity = ringing ? 1.2 + 2.2 * darkness : 0
 
       // the weather needle settles onto the new reading
       needleAngle += (needleTarget - needleAngle) * Math.min(1, dt * 5)
       needlePivot.rotation.z = -(needleAngle * Math.PI) / 180
 
-      // the trifold: shut on the table, unfolding into the open spread
-      folioMix += (folioTarget - folioMix) * Math.min(1, dt * 2.6)
+      // the trifold: shut on the table, unfolding into the open spread. With
+      // reduced motion it is simply already there, the way the page folio
+      // cuts instead of animating.
+      folioMix = still ? folioTarget : folioMix + (folioTarget - folioMix) * Math.min(1, dt * 2.6)
       // The top cover lifts first, the lower wing follows it open. Closing runs
       // the same easing backwards, so the lower wing is tucked in first.
       const smooth = (value) => {
@@ -2049,8 +1792,10 @@ export default function DeskScene({
       applyNotesRef.current = null
       applyWeatherRef.current = null
       folioRef.current = null
+      if (watchRef) watchRef.current = null
       window.clearTimeout(folioTimer)
       window.clearTimeout(watchTimer)
+      duckAmbience(false)
       if (scene.environment === environment) scene.environment = null
       environment.dispose()
       scene.traverse((object) => {

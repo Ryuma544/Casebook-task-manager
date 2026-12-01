@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
+import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 const ORDER = { dashboard: 0, notes: 1, settings: 2 }
 
@@ -9,6 +10,7 @@ const ORDER = { dashboard: 0, notes: 1, settings: 2 }
 // rotation, like a page dropped back onto the desk.
 export default function PaperStage({ view, previous, tick, onDone, children }) {
   const stageRef = useRef(null)
+  const reduceMotion = useReduceMotion()
   const lastTick = useRef(-1)
   const direction = previous ? Math.sign(ORDER[view] - ORDER[previous]) || 1 : 1
 
@@ -21,7 +23,7 @@ export default function PaperStage({ view, previous, tick, onDone, children }) {
 
     // On the very first load the sheet simply appears — no drop-in animation.
     const firstLoad = previous === null && tick === 0
-    if (firstLoad || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (firstLoad || reduceMotion) {
       gsap.set(enter, { clearProps: 'all' })
       if (leave) gsap.set(leave, { clearProps: 'all' })
       onDone?.()

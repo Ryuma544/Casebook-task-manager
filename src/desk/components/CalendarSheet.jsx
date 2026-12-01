@@ -3,6 +3,7 @@ import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
 import { ChevronLeft, ChevronRight, Flag, Pencil, Plus, X } from 'lucide-react'
 import { MONTHS, startOfDay, fmtShortDay } from '../data.js'
+import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 const WEEK = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 const TILTS = [-2.2, 1.4, -1.1, 2, -1.7, 0.9, -0.6]
@@ -25,6 +26,7 @@ export default function CalendarSheet({
   const [editingId, setEditingId] = useState(null)
   const [draft, setDraft] = useState(blankDraft)
   const sheetRef = useRef(null)
+  const reduceMotion = useReduceMotion()
 
   const { cells, eventsByDay, taskDays } = useMemo(() => {
     const year = cursor.getFullYear()
@@ -66,7 +68,7 @@ export default function CalendarSheet({
   }, [cursor, events, tasks, now])
 
   useGSAP(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (reduceMotion) return
     gsap.fromTo(sheetRef.current, { rotate: 0.45, y: -4 }, { rotate: 0, y: 0, duration: 1.1, ease: 'elastic.out(1, 0.5)' })
     gsap.fromTo('.cal-event', { scale: 0.86, opacity: 0 }, {
       scale: 1, opacity: 1, duration: 0.55, ease: 'back.out(1.8)', stagger: 0.025, delay: 0.15

@@ -24,7 +24,7 @@ function Toggle({ checked, onChange, label }) {
 }
 
 export default function SettingsView({
-  prefs, onChange, weather, timetable, tasks, now, lamp, onToggleLamp, onReset
+  prefs, onChange, weather, timetable, tasks, now, lamp, onToggleLamp, reduceMotion, osReduce, onReset
 }) {
   const sheetRef = useRef(null)
 
@@ -217,7 +217,7 @@ export default function SettingsView({
     bridge?.openLog?.()
   }
   useGSAP(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (reduceMotion) return
     gsap.fromTo('.settings-block', { y: 16, opacity: 0 }, {
       y: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: 'power2.out'
     })
@@ -229,10 +229,18 @@ export default function SettingsView({
     { key: 'roomAmbience', label: 'Room ambience', hint: 'Rain, wind and far thunder beneath the desk sounds.', Icon: Volume2 },
     { key: 'useLocation', label: 'Use my location', hint: 'Let the weather dial ask the OS for a position. Off keeps the last reading and sends nothing.', Icon: MapPin },
     { key: 'autoUpdate', label: 'Install updates automatically', hint: 'Check the feed at launch and every six hours, and fetch a new version in the background.', Icon: Download },
-    { key: 'reduceMotion', label: 'Reduce motion', hint: 'Stop the rain and the drifting paper animations.', Icon: Clock },
+    { key: 'reduceMotion', label: 'Reduce motion', hint: 'Quiets the rain, the drifting paper, the case and the folio.', Icon: Clock },
     { key: 'hour12', label: '12-hour clock', hint: 'Show 4:00 PM rather than 16:00.', Icon: Clock },
     { key: 'showCompleted', label: 'Keep finished lines', hint: 'Leave completed tasks visible on the clipboard.', Icon: ListChecks }
   ]
+
+  // Which value is in force, and where it came from: Windows until the switch
+  // is used, the switch after that. Either way it is one setting for the
+  // whole desk, so the row says so rather than leaving it to the toggle.
+  const followingSystem = prefs.reduceMotionChoice == null
+  const motionSource = followingSystem
+    ? 'Following Windows, which is currently ' + (osReduce ? 'reduced' : 'full') + '.'
+    : 'Set here; Windows cannot change it.'
 
   return (
     <section className="settings-page parchment" ref={sheetRef} aria-label="Desk settings">
@@ -250,25 +258,37 @@ export default function SettingsView({
         <div className="settings-block">
           <h2 className="settings-block__title">PREFERENCES</h2>
           <div className="settings-rows">
-            {rows.map(({ key, label, hint, Icon }) => (
-              <div className="settings-row" key={key}>
-                <span className="settings-row__icon"><Icon size={17} strokeWidth={1.4} aria-hidden="true" /></span>
-                <span className="settings-row__copy">
-                  <span className="settings-row__label">{label}</span>
-                  <span className="settings-row__hint">{hint}</span>
-                </span>
-                <Toggle
-                  checked={!!prefs[key]}
-                  label={label}
-                  onChange={(checked) => {
-                    onChange({ [key]: checked })
-                    if (key === 'notifications') {
-                      window.taskBridge?.reminderToggle(checked)
-                    }
-                  }}
-                />
-              </div>
-            ))}
+            {rows.map(({ key, label, hint, Icon }) => {
+              const copy = key === 'reduceMotion' ? hint + ' ' + motionSource : hint
+              return (
+                <div className="settings-row" key={key}>
+                  <span className="settings-row__icon"><Icon size={17} strokeWidth={1.4} aria-hidden="true" /></span>
+                  <span className="settings-row__copy">
+                    <span className="settings-row__label">{label}</span>
+                    <span className="settings-row__hint">{copy}</span>
+                    {key === 'reduceMotion' && !followingSystem && (
+                      <button
+                        type="button"
+                        className="settings-row__link"
+                        onClick={() => onChange({ reduceMotionChoice: null })}
+                      >
+                        Follow Windows instead
+                      </button>
+                    )}
+                  </span>
+                  <Toggle
+                    checked={key === 'reduceMotion' ? reduceMotion : !!prefs[key]}
+                    label={label}
+                    onChange={(checked) => {
+                      onChange(key === 'reduceMotion' ? { reduceMotionChoice: checked } : { [key]: checked })
+                      if (key === 'notifications') {
+                        window.taskBridge?.reminderToggle(checked)
+                      }
+                    }}
+                  />
+                </div>
+              )
+            })}
             {/* Only the desktop shell can register a login item. */}
             {startAtLogin !== null && (
               <div className="settings-row">

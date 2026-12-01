@@ -11,10 +11,14 @@ import SettingsView from './components/SettingsView.jsx'
 import DeskProps from './components/DeskProps.jsx'
 import TriFoldFolio from './components/TriFoldFolio.jsx'
 import DeskScene from './components/DeskScene.jsx'
+import { ReduceMotionProvider } from './components/ReduceMotionContext.jsx'
 import { click, lampSwitch, setAmbience, ambienceState } from './sound.js'
 import { rollOverTask } from '../model.js'
 import { repeatFromChoice } from './repeat-choice.js'
-import Stopwatch from './components/Stopwatch.jsx'
+import TimekeeperCase from './components/TimekeeperCase.jsx'
+import { SNOOZE_MINUTES, setTimekeeperSound, timekeeper, useTimekeeperAlarm } from './components/TimekeeperState.jsx'
+import { resolveReduceMotion } from './motion.js'
+import { daylightAt, sunTimes } from './sky.js'
 import ReminderAlert from './components/ReminderAlert.jsx'
 import {
   loadDesk, saveTasks, saveNotes, savePrefs, saveTimetable, saveEvents,
@@ -329,6 +333,15 @@ export default function App() {
   const [tasks, setTasks] = useState(initial.tasks)
   const [notes, setNotes] = useState(initial.notes)
   const [prefs, setPrefs] = useState(initial.prefs)
+  // Windows' reduce-motion setting is read as its own value and kept out of
+  // the saved preferences. Only the desk switch writes a choice down, so a
+  // Windows setting that is off at the next launch is off in the desk too.
+  const [osReduce, setOsReduce] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  ))
+  const reduceMotion = resolveReduceMotion(prefs.reduceMotionChoice, osReduce)
   const [events, setEvents] = useState(initial.events || [])
   const [exams, setExams] = useState(initial.exams || [])
   const [scheduleEvents, setScheduleEvents] = useState(initial.scheduleEvents || [])
@@ -338,6 +351,20 @@ export default function App() {
   const [expandedSection, setExpandedSection] = useState(null)
   const [folioOpen, setFolioOpen] = useState(false)
   const [roomPanel, setRoomPanel] = useState(null)
+  // The alarm outlives the room: the shell shows it in every other view, where
+  // the ringing watch cannot be seen.
+  const alarmStanding = useTimekeeperAlarm()
+  // The watch and the case are one gesture: whatever raises the case springs
+  // the cover, and putting the case away latches it shut again.
+  const watchRef = useRef(null)
+  const openTimekeeper = () => {
+    watchRef.current?.(true)
+    setRoomPanel('stopwatch')
+  }
+  const closeTimekeeper = () => {
+    watchRef.current?.(false)
+    setRoomPanel(null)
+  }
   // The window starts visible; main and the Page Visibility API both report
   // when it is minimised or hidden in the tray.
   const [windowVisible, setWindowVisible] = useState(true)
@@ -381,8 +408,20 @@ export default function App() {
   // any other drifting decoration, whether it came from Windows or the desk's
   // own switch.
   useEffect(() => {
-    document.documentElement.dataset.motion = prefs.reduceMotion ? 'reduced' : 'full'
-  }, [prefs.reduceMotion])
+    document.documentElement.dataset.motion = reduceMotion ? 'reduced' : 'full'
+  }, [reduceMotion])
+
+  // Windows' own setting is followed until the desk switch is used. Changing
+  // it in Windows changes the desk; a choice made at the desk is stored and
+  // outlasts it, because the OS value is never written down as a choice.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const follow = () => setOsReduce(media.matches)
+    follow()
+    media.addEventListener?.('change', follow)
+    return () => media.removeEventListener?.('change', follow)
+  }, [])
 
   // A renderer failure is invisible once the window closes. Send a short
   // description through the bridge so it lands in casebook.log.
@@ -497,6 +536,29 @@ export default function App() {
     try { localStorage.setItem('tasks-desk-theme', lamp) } catch (error) { /* private mode */ }
   }, [lamp])
 
+  useEffect(() => {
+    setTimekeeperSound(prefs.sound)
+  }, [prefs.sound])
+
+  // The room's light reaches the case as well: it leans on the lamp and on
+  // where the sun actually is, so the panel is never lit for another hour.
+  useEffect(() => {
+    const date = new Date(now)
+    const hour = date.getHours() + date.getMinutes() / 60
+    const latitude = Number.isFinite(weather?.latitude) ? weather.latitude : 51.5
+    const longitude = Number.isFinite(weather?.longitude) ? weather.longitude : -0.13
+    const daylight = daylightAt(hour, sunTimes(date, latitude, longitude))
+    document.documentElement.dataset.light = daylight > 0.55 ? 'day' : daylight > 0.08 ? 'dusk' : 'night'
+  }, [now, weather])
+
+  // Leaving the room puts the case away and latches the watch, so the desk is
+  // never left with an open cover and no timekeeper beside it.
+  useEffect(() => {
+    if (view === 'room') return
+    setRoomPanel((panel) => (panel ? null : panel))
+    watchRef.current?.(false)
+  }, [view])
+
 
   // The drawn pages live in a cache beside the PDF. Probe that cache as soon as
   // the desk is up, not when the folder is opened, so the paper is already in
@@ -569,7 +631,7 @@ export default function App() {
 
 
   useGSAP(() => {
-    if (prefs.reduceMotion) return
+    if (reduceMotion) return
     gsap.utils.toArray('.rain-drop').forEach((drop, index) => {
       gsap.fromTo(drop,
         { y: -60, opacity: 0 },
@@ -1018,6 +1080,8 @@ export default function App() {
           now={now}
           lamp={lamp}
           onToggleLamp={(on) => { lampSwitch(prefs.sound, on); setLamp(on ? 'on' : 'off') }}
+          reduceMotion={reduceMotion}
+          osReduce={osReduce}
           onReset={resetTheDesk}
         />
       )
@@ -1080,7 +1144,7 @@ export default function App() {
     )
   }
 
-  return (
+  const desk = (
     <div className={'desk view-' + view + (expandedSection ? ' is-section-open' : '')} ref={deskRef}>
       <DeskScene
         onToggleLamp={toggleLamp}
@@ -1091,8 +1155,11 @@ export default function App() {
         folioOpen={folioOpen}
         onOpenFolio={openFolioFromRoom}
         onOpenNotes={() => switchView('notes')}
-        onOpenStopwatch={() => setRoomPanel((panel) => (panel === 'stopwatch' ? null : 'stopwatch'))}
-        reduceMotion={prefs.reduceMotion}
+        onOpenStopwatch={() => (roomPanel === 'stopwatch' ? closeTimekeeper() : openTimekeeper())}
+        watchRef={watchRef}
+        timekeeperOpen={roomPanel === 'stopwatch'}
+        sound={prefs.sound}
+        reduceMotion={reduceMotion}
       />
       <div className="ambient-window" aria-hidden="true">
         <span className="ambient-window__glow" />
@@ -1101,7 +1168,7 @@ export default function App() {
           <span className="ambient-window__clock" />
           <span className="ambient-window__windows" />
         </span>
-        {!prefs.reduceMotion && (
+        {!reduceMotion && (
           <span className="rain">
             {RAIN.map((drop) => (
               <span
@@ -1141,12 +1208,13 @@ export default function App() {
         </main>
       )}
 
-      <DeskProps
-        notes={notes}
-        onOpenNotes={() => switchView('notes')}
-        sound={prefs.sound}
-        folioOpen={folioOpen}
-      />
+      {view !== 'room' && (
+        <DeskProps
+          notes={notes}
+          onOpenNotes={() => switchView('notes')}
+          folioOpen={folioOpen}
+        />
+      )}
 
       {focusTask && (
         <ReminderAlert
@@ -1176,6 +1244,33 @@ export default function App() {
         </div>
       )}
 
+      {view !== 'room' && alarmStanding && (
+        <div className="timer-strip">
+          <span className="timer-strip__label">Timekeeper</span>
+          <span className="timer-strip__text">
+            The timer has finished — the watch on the desk is ringing.
+          </span>
+          <button
+            type="button"
+            className="timer-strip__action"
+            onClick={() => timekeeper.snoozeTimer()}
+          >
+            {SNOOZE_MINUTES} more minutes
+          </button>
+          <button
+            type="button"
+            className="timer-strip__action"
+            onClick={() => { switchView('room'); openTimekeeper() }}
+          >
+            Answer
+          </button>
+        </div>
+      )}
+
+      <span className="visually-hidden" role="status" aria-live="polite">
+        {alarmStanding ? 'The timer has finished. The watch on the desk is ringing.' : ''}
+      </span>
+
       <span className="desk-signature" aria-hidden="true">TODAY'S DESK · PRIVATE PAPERS</span>
 
       {view === 'room' && (
@@ -1186,7 +1281,11 @@ export default function App() {
               {lamp === 'on' ? 'Lamp off' : 'Lamp on'}
             </button>
             <button type="button" onClick={openFolioFromRoom}>Open casebook</button>
-            <button type="button" onClick={() => setRoomPanel((panel) => (panel === 'stopwatch' ? null : 'stopwatch'))}>
+            <button
+              type="button"
+              data-timekeeper-trigger
+              onClick={() => (roomPanel === 'stopwatch' ? closeTimekeeper() : openTimekeeper())}
+            >
               Timekeeper
             </button>
             <button type="button" onClick={() => switchView('notes')}>Wall notes</button>
@@ -1194,20 +1293,15 @@ export default function App() {
         </div>
       )}
 
-      {view === 'room' && roomPanel === 'stopwatch' && (
-        <div className="room-popover" role="dialog" aria-label="Timekeeper">
-          <button
-            type="button"
-            className="room-popover__close"
-            aria-label="Close the timekeeper"
-            onClick={() => setRoomPanel(null)}
-          >
-            ×
-          </button>
-          <Stopwatch sound={prefs.sound} />
-        </div>
+      {view === 'room' && (
+        <TimekeeperCase
+          open={roomPanel === 'stopwatch'}
+          onClose={closeTimekeeper}
+        />
       )}
 
     </div>
   )
+
+  return <ReduceMotionProvider value={reduceMotion}>{desk}</ReduceMotionProvider>
 }

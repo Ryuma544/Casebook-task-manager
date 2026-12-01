@@ -2,12 +2,14 @@ import { useRef } from 'react'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
 import { Plus, Trash2 } from 'lucide-react'
+import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 export default function NotesView({ notes, onChange, onAdd, onDelete }) {
   const sheetRef = useRef(null)
+  const reduceMotion = useReduceMotion()
 
   useGSAP(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (reduceMotion) return
     gsap.fromTo('.notes-sticky', { y: 22, opacity: 0, scale: 0.97 }, {
       y: 0, opacity: 1, scale: 1, duration: 0.55, stagger: 0.07, ease: 'back.out(1.4)', delay: 0.08
     })

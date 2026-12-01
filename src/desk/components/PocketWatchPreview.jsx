@@ -45,7 +45,8 @@ export default function PocketWatchPreview({ angle = 0, running = false }) {
     glow.position.set(-0.9, 1.1, 1.9)
     scene.add(glow)
 
-    const parts = createPocketWatch()
+    // the close-up shows the dial, so the hunter lid is left off
+    const parts = createPocketWatch({ withLid: false })
     parts.group.scale.setScalar(1.55)
     parts.group.rotation.y = -0.42
     scene.add(parts.group)
@@ -74,15 +75,24 @@ export default function PocketWatchPreview({ angle = 0, running = false }) {
     parts.hourHand.rotation.z = -(hours / 12) * Math.PI * 2
     parts.glintMat.opacity = 0.22
 
+    // The readout reaches the scene a few times a second, so the hand chases
+    // the reading instead of snapping to it. It sweeps the way a real one does
+    // and comes to rest where the movement stopped.
+    let sweep = stateRef.current.angle
     let raf = 0
     let last = performance.now()
     const animate = (time) => {
       raf = requestAnimationFrame(animate)
       const dt = Math.min((time - last) / 1000, 0.05)
       last = time
-      const speed = stateRef.current.running ? 2.8 : 0.45
-      for (const gear of parts.gears) gear.rotation.z += dt * (gear.userData.speed || 0.4) * speed
-      parts.secondGroup.rotation.z = -(stateRef.current.angle * Math.PI) / 180
+      const { angle, running } = stateRef.current
+      const step = ((angle - sweep + 540) % 360) - 180
+      sweep += step * Math.min(1, dt * 14)
+      parts.secondGroup.rotation.z = -(sweep * Math.PI) / 180
+      if (running) {
+        // the movement only turns while the watch is counting
+        for (const gear of parts.gears) gear.rotation.z += dt * (gear.userData.speed || 0.4) * 2.8
+      }
       renderer.render(scene, camera)
     }
     raf = requestAnimationFrame(animate)

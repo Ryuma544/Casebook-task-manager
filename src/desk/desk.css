@@ -2608,6 +2608,23 @@ html[data-lamp='off'] .desk { filter: brightness(0.86) saturate(0.9); }
 .settings-row__copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .settings-row__label { font-family: var(--serif); font-size: 13px; color: #2f2419; }
 .settings-row__hint { font-family: var(--hand); font-size: 14px; color: #775e41; line-height: 1; }
+/* Sits under the hint it belongs to, as a line of handwriting rather than a
+   second brass switch: "follow Windows" is a way back, not another setting. */
+.settings-row__link {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8a5a2b;
+  font-family: var(--hand);
+  font-size: 13px;
+  line-height: 1.2;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.settings-row__link:hover { color: #6b4420; }
 .desk-toggle {
   display: inline-flex;
   align-items: center;
@@ -2885,20 +2902,6 @@ html[data-lamp='off'] .desk { filter: brightness(0.86) saturate(0.9); }
 .pocket-watch__canvas { width: 100%; height: 100%; display: block; }
 .pocket-watch:hover .pocket-watch__canvas { filter: brightness(1.08); }
 .pocket-watch:active { transform: rotate(-1.6deg) translateY(1px); }
-.pocket-watch__hand {
-  transform-box: view-box;
-  transition: transform 80ms linear;
-}
-.pocket-watch__gear {
-  transform-box: fill-box;
-  transform-origin: 50% 50%;
-}
-.pocket-watch-wrap.is-running .pocket-watch__gear--a { animation: pocket-gear 14s linear infinite; }
-.pocket-watch-wrap.is-running .pocket-watch__gear--b { animation: pocket-gear 8s linear infinite reverse; }
-.pocket-watch-wrap.is-running .pocket-watch__gear--c { animation: pocket-gear 6s linear infinite reverse; }
-@keyframes pocket-gear {
-  to { transform: rotate(360deg); }
-}
 .pocket-watch__time {
   position: relative;
   z-index: 2;
@@ -3221,12 +3224,6 @@ html[data-lamp='off'] .desk { filter: brightness(0.86) saturate(0.9); }
   font-size: 5.8px;
   letter-spacing: 0.04em;
   color: #8a7458;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pocket-watch__hand { transition: none; }
-  .pocket-watch-wrap.is-running .pocket-watch__gear--a,
-  .pocket-watch-wrap.is-running .pocket-watch__gear--b,
-  .pocket-watch-wrap.is-running .pocket-watch__gear--c { animation: none; }
 }
 .desk-signature {
   position: absolute;
@@ -4329,7 +4326,7 @@ html[data-lamp='off'] .desk { filter: brightness(0.86) saturate(0.9); }
   .ambient-window { display: none; }
 }
 
-/* The desk's own switch, not only the Windows setting. */
+/* The desk's effective setting: Windows' value until the switch is used. */
 html[data-motion="reduced"] .rain-drop { display: none !important; }
 html[data-motion="reduced"] *,
 html[data-motion="reduced"] *::before,
@@ -4339,22 +4336,15 @@ html[data-motion="reduced"] *::after {
   transition-duration: 0.001ms !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-  }
-  .casebook-gate__cover {
-    transition: opacity 0.34s ease !important;
-  }
-  .casebook-gate.is-cover-open .casebook-gate__cover {
-    transform: none;
-    opacity: 0;
-  }
-  .casebook-gate.is-closing .casebook-gate__cover { opacity: 1; }
-  .casebook-gate__pages { display: none; }
+html[data-motion="reduced"] .casebook-gate__cover {
+  transition: opacity 0.34s ease !important;
 }
+html[data-motion="reduced"] .casebook-gate.is-cover-open .casebook-gate__cover {
+  transform: none;
+  opacity: 0;
+}
+html[data-motion="reduced"] .casebook-gate.is-closing .casebook-gate__cover { opacity: 1; }
+html[data-motion="reduced"] .casebook-gate__pages { display: none; }
 
 
 /* ========================================================== tri-fold folio */
@@ -4707,7 +4697,7 @@ html[data-motion="reduced"] *::after {
   .folio-corner { width: 26px; height: 26px; }
   .folio-center .folio-corner { width: 26px; height: 26px; }
 }
-@media (prefers-reduced-motion: reduce) { .folio-specular-sheen { display: none; } }
+html[data-motion="reduced"] .folio-specular-sheen { display: none; }
 
 
 /* =============================================================== the 3D room */
@@ -4803,46 +4793,193 @@ html[data-motion="reduced"] *::after {
 }
 .room-hud__actions button:active { transform: translateY(1px); }
 
+/* ------------------------------------------------------- timekeeper case */
+/* Not a card: the timekeeper is a walnut case with a brass bezel standing on
+   the desk, the watch set into its dial window. Opening raises it off the
+   felt, closing lays it back down, so both ends of the gesture are the same
+   object turning on its lower edge. */
 .room-popover {
   position: absolute;
   z-index: 65;
-  right: 26px;
-  bottom: 100px;
-  width: 226px;
-  padding: 20px 18px 8px;
-  display: flex;
-  justify-content: center;
-  border: 1px solid rgba(190, 153, 96, 0.42);
-  border-radius: 4px;
+  right: 24px;
+  bottom: 94px;
+  width: 292px;
+  perspective: 1150px;
+  perspective-origin: 50% 88%;
+}
+/* the case is only focused programmatically; the ring belongs on its controls */
+.room-popover:focus { outline: none; }
+.room-popover.is-closing { pointer-events: none; }
+
+/* the patch of shadow the case throws on the desk */
+.room-popover__cast {
+  position: absolute;
+  left: 0;
+  right: -10%;
+  bottom: -24px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.3) 46%, transparent 76%);
+  filter: blur(6px);
+  pointer-events: none;
+}
+
+.room-popover__case {
+  --case-light: 1;
+  position: relative;
+  padding: 8px 9px 10px;
+  border: 1px solid #1c1106;
+  border-radius: 7px;
   background:
-    radial-gradient(ellipse at 30% -12%, rgba(255, 214, 154, 0.14), transparent 60%),
-    linear-gradient(180deg, #2c2013, #150e08);
-  box-shadow: 0 24px 44px rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(255, 224, 170, 0.05) inset;
+    linear-gradient(180deg, rgba(255, 231, 186, calc(0.22 * var(--case-light))), transparent 24%),
+    repeating-linear-gradient(112deg, rgba(255, 219, 166, 0.05) 0 2px, transparent 2px 4px, rgba(0, 0, 0, 0.08) 4px 5px, transparent 5px 9px),
+    linear-gradient(158deg, #63401f 0%, #46290f 44%, #2c190b 100%);
+  box-shadow:
+    0 30px 46px rgba(0, 0, 0, 0.74),
+    0 6px 12px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 238, 200, 0.28),
+    inset 0 0 0 1px rgba(255, 226, 174, 0.18),
+    inset 0 0 32px rgba(0, 0, 0, 0.5);
+  transform: rotateX(11deg) rotateY(-5deg);
+  transform-style: preserve-3d;
+  transform-origin: 50% 100%;
+}
+/* the back of the case, standing behind the face, so the wall of the box
+   shows along the hinged edge */
+.room-popover__case::before {
+  content: '';
+  position: absolute;
+  inset: -1px -7px -8px;
+  border-radius: 10px;
+  transform: translate3d(-3px, 2px, -18px);
+  background: linear-gradient(180deg, #3a2412, #170d06);
+  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.88);
+}
+/* the brass bezel set into the front of the case */
+.room-popover__case::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 4px;
+  border: 2px solid rgba(224, 180, 110, calc(0.62 * var(--case-light)));
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 240, 205, calc(0.28 * var(--case-light))),
+    0 0 12px rgba(226, 180, 108, calc(0.16 * var(--case-light)));
+  pointer-events: none;
+}
+
+.room-popover__head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 3px 6px;
+  border-bottom: 1px solid rgba(214, 170, 104, 0.22);
+}
+.room-popover__title {
+  flex: 1 1 auto;
+  font-family: var(--display);
+  font-size: 7.4px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: #e8c78f;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.9), 0 0 10px rgba(234, 194, 126, 0.28);
 }
 .room-popover__close {
-  position: absolute;
-  top: 3px;
-  right: 5px;
-  width: 20px;
-  height: 20px;
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
   display: grid;
   place-items: center;
-  padding: 0;
-  border: 0;
+  padding: 0 0 1px;
+  border: 1px solid #2a1a0b;
   border-radius: 50%;
-  background: transparent;
-  color: rgba(216, 190, 148, 0.7);
-  font-size: 16px;
+  background: radial-gradient(circle at 34% 28%, #f2dcaa, #b38c4c 52%, #5b3e19);
+  box-shadow: inset 0 1px 0 rgba(255, 242, 208, 0.55), 0 2px 4px rgba(0, 0, 0, 0.55);
+  color: #2b1c0c;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
-.room-popover__close:hover { color: #fbebc8; background: rgba(255, 232, 190, 0.08); }
+.room-popover__close:hover { filter: brightness(1.15); }
+.room-popover__close:active { transform: translateY(1px); }
+
+/* the dial window the watch sits in: dark felt under glass */
+.room-popover__dial {
+  position: relative;
+  margin-top: 7px;
+  padding: 6px 3px 2px;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  border-radius: 3px;
+  background:
+    radial-gradient(ellipse at 50% 2%, rgba(255, 240, 205, calc(0.2 * var(--case-light))), transparent 60%),
+    radial-gradient(ellipse at 50% 118%, rgba(0, 0, 0, 0.55), transparent 62%),
+    linear-gradient(180deg, #1d2c22, #101a15 62%, #0b120e);
+  box-shadow:
+    inset 0 3px 12px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 1px rgba(255, 228, 178, 0.1),
+    0 1px 0 rgba(255, 226, 178, 0.09);
+}
+
+/* the desk widget, dressed for the case */
+.room-popover .pocket-watch-wrap {
+  width: 100%;
+  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.6));
+}
+.room-popover .pocket-watch__stage {
+  width: 208px;
+  height: 214px;
+  margin: 0 auto;
+}
+.room-popover .pocket-watch__time {
+  margin-top: 4px;
+  font-size: 21px;
+  letter-spacing: 0.08em;
+  color: #f0d5a2;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 14px rgba(236, 198, 128, 0.24);
+}
+.room-popover .timekeeper-plate {
+  position: static;
+  width: 100%;
+  height: auto;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 4px;
+  transform: none;
+}
+.room-popover .timekeeper-plate__row {
+  flex: 0 0 auto;
+  min-height: 25px;
+}
+.room-popover .timekeeper-plate__row + .timekeeper-plate__row { margin-top: 0; }
+.room-popover .timekeeper-plate__label { font-size: 8px; letter-spacing: 0.15em; }
+.room-popover .timekeeper-plate__value { font-size: 14px; }
+
+/* the presets slip opens inside the case, over the dial, not off its top */
+.room-popover .timekeeper {
+  top: 34px;
+  left: 2px;
+  right: 2px;
+  bottom: auto;
+  width: auto;
+  transform: none;
+}
+
+/* The case is lit by the room: the lamp warms it, and with the lamp off it
+   goes down with the window, so it is never brighter than the desk under it. */
+html[data-lamp='off'] .room-popover__case { --case-light: 0.9; }
+html[data-lamp='off'][data-light='dusk'] .room-popover__case { --case-light: 0.74; }
+html[data-lamp='off'][data-light='night'] .room-popover__case { --case-light: 0.5; }
 
 @media (max-width: 700px) {
   .room-hud { bottom: 12px; width: 94vw; }
   .room-hud__hint { font-size: 8px; letter-spacing: 0.13em; }
   .room-hud__actions button { padding: 5px 9px 4px; font-size: 7.5px; }
-  .room-popover { right: 12px; bottom: 92px; width: 200px; padding: 18px 12px 6px; }
+  .room-popover { right: 10px; bottom: 88px; width: 244px; }
+  .room-popover .pocket-watch__stage { width: 176px; height: 181px; }
 }
 
 
@@ -4865,7 +5002,8 @@ html[data-motion="reduced"] *::after {
   color: #4a3a22;
   box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
 }
-.missed-strip__label {
+.missed-strip__label,
+.timer-strip__label {
   font-family: var(--display);
   font-size: 7.4px;
   letter-spacing: 0.12em;
@@ -4888,7 +5026,8 @@ html[data-motion="reduced"] *::after {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.missed-strip__close {
+.missed-strip__close,
+.timer-strip__action {
   border: 1px solid rgba(120, 92, 48, 0.5);
   border-radius: 2px;
   background: rgba(255, 250, 236, 0.4);
@@ -4899,8 +5038,37 @@ html[data-motion="reduced"] *::after {
   text-transform: uppercase;
   padding: 4px 8px;
   cursor: pointer;
+  white-space: nowrap;
 }
-.missed-strip__close:hover { background: rgba(255, 250, 236, 0.8); }
+.missed-strip__close:hover,
+.timer-strip__action:hover { background: rgba(255, 250, 236, 0.8); }
+
+/* A finished timer, in the views where the watch cannot be seen ringing. It
+   sits above the missed strip so the two can stand together. */
+.timer-strip {
+  position: absolute;
+  z-index: 36;
+  left: 50%;
+  bottom: 70px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(88vw, 640px);
+  padding: 7px 12px;
+  border: 1px solid rgba(190, 153, 96, 0.62);
+  border-radius: 2px;
+  background:
+    linear-gradient(180deg, rgba(255, 247, 224, 0.97), rgba(236, 215, 176, 0.97));
+  color: #4a3a22;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
+}
+.timer-strip__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 9.6px;
+}
+
 
 .reminder-alert {
   position: absolute;

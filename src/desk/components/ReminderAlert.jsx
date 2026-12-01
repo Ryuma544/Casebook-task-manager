@@ -8,11 +8,13 @@ import { useGSAP } from '@gsap/react'
 import { AlarmClock, Check } from 'lucide-react'
 import { fmtShortDay, fmtTime } from '../data.js'
 import { REPEAT_CHOICES, choiceFromRepeat } from '../repeat-choice.js'
+import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 export default function ReminderAlert({ task, hour12 = false, onDone, onSnooze, onRepeat, onClose }) {
   const cardRef = useRef(null)
+  const reduceMotion = useReduceMotion()
   useGSAP(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (reduceMotion) return
     gsap.fromTo(cardRef.current, { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.34, ease: 'power2.out' })
   }, { scope: cardRef })
 

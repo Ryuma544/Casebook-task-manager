@@ -147,7 +147,52 @@ export function watchEnvironment() {
   return texture
 }
 
-export function createPocketWatch() {
+// The engine-turned brass of the hunter lid: concentric turning under a fine
+// sunburst, with the oval reserved for the owner's initial.
+function drawCaseLid(ctx, w, h) {
+  const c = w / 2
+  const r = w / 2
+  ctx.fillStyle = '#c9a35c'
+  ctx.fillRect(0, 0, w, h)
+  for (let i = 1; i < 90; i += 1) {
+    ctx.beginPath()
+    ctx.arc(c, c, (i / 90) * r, 0, Math.PI * 2)
+    ctx.strokeStyle = i % 2 ? 'rgba(255, 236, 190, 0.13)' : 'rgba(86, 60, 20, 0.17)'
+    ctx.lineWidth = r / 105
+    ctx.stroke()
+  }
+  for (let i = 0; i < 180; i += 1) {
+    const a = (i / 180) * Math.PI * 2
+    ctx.beginPath()
+    ctx.moveTo(c, c)
+    ctx.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r)
+    ctx.strokeStyle = 'rgba(255, 240, 205, 0.05)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+  }
+  ctx.save()
+  ctx.translate(c, c)
+  ctx.beginPath()
+  ctx.ellipse(0, 0, r * 0.42, r * 0.32, 0, 0, Math.PI * 2)
+  ctx.strokeStyle = 'rgba(70, 48, 16, 0.5)'
+  ctx.lineWidth = r * 0.012
+  ctx.stroke()
+  ctx.fillStyle = 'rgba(58, 38, 12, 0.5)'
+  ctx.font = '600 ' + Math.round(r * 0.3) + 'px "Times New Roman", Georgia, serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText('C', 0, r * 0.02)
+  ctx.restore()
+  const dome = ctx.createRadialGradient(c, c, r * 0.62, c, c, r)
+  dome.addColorStop(0, 'rgba(0, 0, 0, 0)')
+  dome.addColorStop(1, 'rgba(42, 27, 8, 0.5)')
+  ctx.fillStyle = dome
+  ctx.fillRect(0, 0, w, h)
+}
+
+// `withLid: false` builds the dial without its cover, for the close-up inside
+// the timekeeper, where the face is the whole point.
+export function createPocketWatch({ withLid = true } = {}) {
   const watch = new THREE.Group()
 
   const silver = new THREE.MeshStandardMaterial({ color: 0xf1f5fa, metalness: 0.86, roughness: 0.18, envMapIntensity: 2 })
@@ -207,6 +252,38 @@ export function createPocketWatch() {
     lug.rotation.z = 0.18 * sign
     lug.castShadow = true
     watchCase.add(lug)
+  }
+
+  // The hunter lid, hinged opposite the pendant. Closed it covers the dial and
+  // is the whole face of the watch; open it swings back over the hinge and lies
+  // flat on the felt beyond the rim, which is all the room a watch on a table
+  // has to open into.
+  const lid = new THREE.Group()
+  lid.position.set(0, -R * 0.99, 0.02)
+  watchCase.add(lid)
+  if (withLid) {
+    const lidTexture = canvasTexture(512, 512, drawCaseLid)
+    const lidMat = new THREE.MeshStandardMaterial({
+      map: lidTexture, metalness: 0.9, roughness: 0.3, envMapIntensity: 1.6
+    })
+    const cover = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.995, R * 0.995, 0.016, 96), lidMat)
+    cover.rotation.x = Math.PI / 2
+    cover.position.set(0, R * 0.99, 0.06)
+    cover.castShadow = true
+    cover.receiveShadow = true
+    lid.add(cover)
+
+    const coverRim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.995, 0.011, 10, 96), silverWorn)
+    coverRim.position.set(0, R * 0.99, 0.06)
+    lid.add(coverRim)
+
+    // the knuckle of the hinge, and the lip the lid shuts onto
+    const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.11, 14), silverWorn)
+    knuckle.rotation.z = Math.PI / 2
+    knuckle.position.z = 0.03
+    lid.add(knuckle)
+  } else {
+    lid.visible = false
   }
 
   const well = new THREE.Mesh(new THREE.CircleGeometry(R * 0.46, 56), cavityMat)
@@ -418,13 +495,5 @@ export function createPocketWatch() {
     watch.add(link)
   }
 
-  const rippleMat = new THREE.MeshBasicMaterial({
-    color: 0xe8bd74, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false
-  })
-  const ripple = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.006, 6, 64), rippleMat)
-  ripple.rotation.x = -Math.PI / 2
-  ripple.position.y = 0.008
-  watch.add(ripple)
-
-  return { group: watch, caseGroup: watchCase, gears, hourHand, minuteHand, secondGroup, glint, glintMat, ripple, rippleMat }
+  return { group: watch, caseGroup: watchCase, gears, hourHand, minuteHand, secondGroup, glint, glintMat, lid }
 }

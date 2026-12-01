@@ -1,6 +1,8 @@
 // Data for the desk: tasks, notes, preferences, calendar events and the
 // timetable that lives in the evidence folder. Everything is local-first.
 
+import { carryLegacyReduceMotion } from './motion.js'
+
 export const DAY = 86400000
 export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -304,8 +306,10 @@ export const DEFAULT_PREFS = {
   // The weather dial asks the OS for a position and falls back to an IP
   // lookup. Both leave the machine, so they are a preference, not a given.
   useLocation: true,
-  // Reduce motion is offered in the desk as well as honoured from Windows.
-  reduceMotion: false,
+  // Reduce motion follows Windows until the desk switch is used; null is that
+  // "not chosen here" state. The OS value is never stored as a choice, or
+  // turning Windows off could not un-reduce the desk on the next launch.
+  reduceMotionChoice: null,
   // The room tone is part of Desk sounds, but it can be switched off on its own.
   roomAmbience: true,
   // Background update checks and downloads; a manual check still works when off.
@@ -339,12 +343,18 @@ export function loadDesk() {
   // browser's desk is read here; the app's save effect writes it to the file
   // on the same mount, so the scheduler picks it up straight away.
   const tasks = cleaned.tasks.map(normalizeTask)
+  const storedPrefs = read(KEY.prefs, {})
+  const prefs = {
+    ...DEFAULT_PREFS,
+    ...(storedPrefs && typeof storedPrefs === 'object' ? storedPrefs : {})
+  }
+  carryLegacyReduceMotion(prefs)
   return {
     // An absent or empty array is a deliberate empty desk: the samples are
     // gone for good, and the demo seeds never come back.
     tasks,
     notes: Array.isArray(storedNotes) ? refreshLegacyNotes(storedNotes) : seedNotes(),
-    prefs: { ...DEFAULT_PREFS, ...read(KEY.prefs, {}) },
+    prefs,
     // Only a PDF the user filed themselves stays on the shelf.
     timetable: storedTimetable && storedTimetable.id !== 'sample' ? storedTimetable : blankTimetable(),
     events: cleaned.events,

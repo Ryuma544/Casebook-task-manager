@@ -4,6 +4,7 @@ import { useGSAP } from '@gsap/react'
 import { Flag, Plus, X, Check, Pencil, ChevronDown, ChevronRight, Repeat } from 'lucide-react'
 import { fmtTime, dayDelta, isSameDay } from '../data.js'
 import { REPEAT_CHOICES, choiceFromRepeat, repeatFromChoice } from '../repeat-choice.js'
+import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 function groupTasks(tasks) {
   const groups = [
@@ -247,6 +248,7 @@ function TaskRow({
   onAddSubtask, onToggleSubtask, onUpdateSubtask, onDeleteSubtask, onToggleSubtasksOpen
 }) {
   const rowRef = useRef(null)
+  const reduceMotion = useReduceMotion()
   const wrapRef = useRef(null)
   const strokeRef = useRef(null)
   const lensRef = useRef(null)
@@ -265,8 +267,7 @@ function TaskRow({
       return
     }
 
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduce) {
+    if (reduceMotion) {
       onToggle(task.id)
       return
     }

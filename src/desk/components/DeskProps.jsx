@@ -34,7 +34,7 @@ function FeatherPen() {
   )
 }
 
-export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen = false }) {
+export default function DeskProps({ notes, onOpenNotes, folioOpen = false }) {
   const propsRef = useRef(null)
   const { contextSafe } = useGSAP({ scope: propsRef })
 
@@ -53,7 +53,7 @@ export default function DeskProps({ notes, onOpenNotes, sound = true, folioOpen 
     <div className="desk-props" ref={propsRef} aria-label="Desk objects">
       {!folioOpen && (
         <div className="prop-slot prop-slot--clock">
-          <Stopwatch sound={sound} />
+          <Stopwatch />
         </div>
       )}
     </div>

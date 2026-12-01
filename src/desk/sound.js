@@ -13,6 +13,9 @@ const LEVELS = {
   tick: 0.038, // one beat of the timekeeper
   chime: 0.12, // the three-note chime when the timer finishes
   switch: 0.045, // the brass lamp switch answering a touch
+  pocketSnap: 0.055, // the hunter cover letting go of its catch
+  pocketLatch: 0.04, // the cover coming back down onto the case
+  pocketRing: 0.024, // the alarm ringing against the case, per hammer blow
 }
 
 // The room's own quiet bed: rain on the glass, wind at the window, a low tone
@@ -196,6 +199,114 @@ export function lampSwitch(enabled = true, on = true) {
     osc.connect(thud).connect(ctx.destination)
     osc.start(at)
     osc.stop(at + 0.1)
+  } catch (error) {
+    /* no audio available */
+  }
+}
+
+// The hunter cover letting go: the catch trips with a dry metallic click and
+// the hinge rings for a moment under it.
+export function pocketSnap(enabled = true) {
+  if (!enabled) return
+  const ctx = context()
+  if (!ctx) return
+  try {
+    const at = ctx.currentTime + 0.005
+    const source = noise(ctx, 0.08)
+    const band = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+    band.type = 'bandpass'
+    band.frequency.value = 3200
+    band.Q.value = 2.2
+    gain.gain.value = LEVELS.pocketSnap
+    source.connect(band).connect(gain).connect(ctx.destination)
+    source.start(at)
+
+    const osc = ctx.createOscillator()
+    const ring = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(2650, at)
+    osc.frequency.exponentialRampToValueAtTime(1400, at + 0.09)
+    ring.gain.setValueAtTime(0.0001, at)
+    ring.gain.exponentialRampToValueAtTime(LEVELS.pocketSnap * 0.5, at + 0.006)
+    ring.gain.exponentialRampToValueAtTime(0.0001, at + 0.16)
+    osc.connect(ring).connect(ctx.destination)
+    osc.start(at)
+    osc.stop(at + 0.18)
+  } catch (error) {
+    /* no audio available */
+  }
+}
+
+// The cover shutting: a lower, drier click with the small weight of the case
+// behind it, and no ring — the case takes the impact.
+export function pocketLatch(enabled = true) {
+  if (!enabled) return
+  const ctx = context()
+  if (!ctx) return
+  try {
+    const at = ctx.currentTime + 0.005
+    const source = noise(ctx, 0.06)
+    const band = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+    band.type = 'bandpass'
+    band.frequency.value = 1900
+    band.Q.value = 1.4
+    gain.gain.value = LEVELS.pocketLatch
+    source.connect(band).connect(gain).connect(ctx.destination)
+    source.start(at)
+
+    const osc = ctx.createOscillator()
+    const body = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(420, at)
+    osc.frequency.exponentialRampToValueAtTime(180, at + 0.05)
+    body.gain.setValueAtTime(0.0001, at)
+    body.gain.exponentialRampToValueAtTime(LEVELS.pocketLatch * 0.8, at + 0.005)
+    body.gain.exponentialRampToValueAtTime(0.0001, at + 0.08)
+    osc.connect(body).connect(ctx.destination)
+    osc.start(at)
+    osc.stop(at + 0.09)
+  } catch (error) {
+    /* no audio available */
+  }
+}
+
+// The alarm ringing: the hammer striking the inside of the case in a dry
+// mechanical rattle, with the case hopping on the felt underneath it. One call
+// is one short burst — the scene re-arms it while the alarm stands, so
+// answering the alarm or muting the desk stops the sound within a burst rather
+// than leaving a loop behind that nothing is left holding.
+export function pocketRing(enabled = true) {
+  if (!enabled) return
+  const ctx = context()
+  if (!ctx) return
+  try {
+    const start = ctx.currentTime + 0.01
+    for (let index = 0; index < 9; index += 1) {
+      const at = start + index * 0.033 + Math.random() * 0.005
+      const source = noise(ctx, 0.045)
+      const band = ctx.createBiquadFilter()
+      band.type = 'bandpass'
+      band.frequency.value = index % 2 ? 3350 : 2650
+      band.Q.value = 3.2
+      const gain = ctx.createGain()
+      gain.gain.value = LEVELS.pocketRing * (0.75 + Math.random() * 0.25)
+      source.connect(band).connect(gain).connect(ctx.destination)
+      source.start(at)
+    }
+
+    const osc = ctx.createOscillator()
+    const body = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(190, start)
+    osc.frequency.exponentialRampToValueAtTime(120, start + 0.06)
+    body.gain.setValueAtTime(0.0001, start)
+    body.gain.exponentialRampToValueAtTime(LEVELS.pocketRing * 0.5, start + 0.008)
+    body.gain.exponentialRampToValueAtTime(0.0001, start + 0.09)
+    osc.connect(body).connect(ctx.destination)
+    osc.start(start)
+    osc.stop(start + 0.1)
   } catch (error) {
     /* no audio available */
   }
@@ -395,7 +506,7 @@ export function setAmbience(kind = 'cloud', enabled = true) {
     const master = ctx.createGain()
     const now = ctx.currentTime
     master.gain.setValueAtTime(0.0001, now)
-    master.gain.linearRampToValueAtTime(1, now + 2.4)
+    master.gain.linearRampToValueAtTime(ducked ? DUCK_LEVEL : 1, now + 2.4)
     master.connect(ctx.destination)
 
     const sources = []
@@ -416,6 +527,29 @@ export function setAmbience(kind = 'cloud', enabled = true) {
     ambience = { ctx, master, sources, kind }
   } catch (error) {
     stopAmbience()
+  }
+}
+
+// The alarm takes the room: while the watch rings, the ambience steps back so
+// the rattle is heard over the rain without being made louder than it should
+// be. Ramped, so the room does not lurch. The state lives here rather than in
+// the caller, so a room built mid-alarm comes up already ducked.
+const DUCK_LEVEL = 0.3
+let ducked = false
+
+export function duckAmbience(next) {
+  const wanted = Boolean(next)
+  if (wanted === ducked) return
+  ducked = wanted
+  if (!ambience) return
+  const { ctx, master } = ambience
+  try {
+    const now = ctx.currentTime
+    master.gain.cancelScheduledValues(now)
+    master.gain.setValueAtTime(master.gain.value, now)
+    master.gain.linearRampToValueAtTime(ducked ? DUCK_LEVEL : 1, now + 0.25)
+  } catch (error) {
+    /* the graph is already gone */
   }
 }
 
