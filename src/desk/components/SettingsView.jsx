@@ -225,8 +225,7 @@ export default function SettingsView({
 
   const rows = [
     { key: 'notifications', label: 'Reminders', hint: 'Toll the small bell when a line falls due.', Icon: Bell },
-    { key: 'sound', label: 'Desk sounds', hint: 'Paper, the lamp switch and the room\u2019s quiet ambience.', Icon: Volume2 },
-    { key: 'roomAmbience', label: 'Room ambience', hint: 'Rain, wind and far thunder beneath the desk sounds.', Icon: Volume2 },
+    { key: 'sound', label: 'Desk sounds', hint: 'Paper, the folio, the lamp switch, the clock and the watch.', Icon: Volume2 },
     { key: 'useLocation', label: 'Use my location', hint: 'Let the weather dial ask the OS for a position. Off keeps the last reading and sends nothing.', Icon: MapPin },
     { key: 'autoUpdate', label: 'Install updates automatically', hint: 'Check the feed at launch and every six hours, and fetch a new version in the background.', Icon: Download },
     { key: 'reduceMotion', label: 'Reduce motion', hint: 'Quiets the rain, the drifting paper, the case and the folio.', Icon: Clock },

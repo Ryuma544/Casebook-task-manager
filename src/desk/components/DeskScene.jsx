@@ -1,10 +1,20 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { daylightAt, seasonFor, sunPlacement, sunTimes } from '../sky.js'
-import { duckAmbience, pocketLatch, pocketRing, pocketSnap } from '../sound.js'
+import { pocketLatch, pocketRing, pocketSnap } from '../sound.js'
 import { timekeeper, useTimekeeperAlarm } from './TimekeeperState.jsx'
 import { createPocketWatch, watchEnvironment } from './pocketWatchModel.js'
 import { SEASON_TINT, buildWindowView } from './windowView.js'
+import {
+  armchairModel,
+  cardCatalogueModel,
+  certificateTexture,
+  floorLampModel,
+  gramophoneTableModel,
+  photoTexture,
+  pottedPalmModel,
+  rugTexture
+} from './studyProps.js'
 
 // ============================================================================
 // The room behind the casebook.
@@ -500,9 +510,12 @@ function buildWindow() {
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b2515, roughness: 0.6, metalness: 0.1 })
   // Clear enough to see the sky through: the pane's own glow is animated with
   // the daylight, so the window goes dark at night instead of staying lit.
+  // The pane is a tint, not an occluder: it draws after the sky has, and if it
+  // wrote depth it would punch the moon out of the glass it is meant to be
+  // seen through.
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x2c4160, roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.16,
-    emissive: 0x16243a, emissiveIntensity: 0.3, side: THREE.DoubleSide
+    emissive: 0x16243a, emissiveIntensity: 0.3, side: THREE.DoubleSide, depthWrite: false
   })
 
   const width = 2.6
@@ -597,6 +610,742 @@ function buildSnow() {
   return { points, flakes }
 }
 
+// ------------------------------------------------------------- the study
+// The rest of the room, so the desk is not furniture floating in a void: a
+// bookcase of case files under a paper globe (right), the coat stand with the
+// hat and the overcoat (left), the framed city map and the silhouette above
+// the pinboard, and the brass station clock that keeps the same hour as the
+// watch on the table. Everything is procedural, so the build stays offline.
+
+function chennaiMapTexture() {
+  return canvasTexture(512, 384, (ctx, w, h) => {
+    const base = ctx.createLinearGradient(0, 0, w, h)
+    base.addColorStop(0, '#e9dab8')
+    base.addColorStop(0.55, '#ddcba4')
+    base.addColorStop(1, '#c8b287')
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, w, h)
+
+    for (let i = 0; i < 2400; i += 1) {
+      ctx.fillStyle = 'rgba(112, 82, 42, ' + Math.random() * 0.055 + ')'
+      ctx.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1)
+    }
+
+    // the streets, a little out of true
+    ctx.strokeStyle = 'rgba(96, 72, 42, 0.42)'
+    ctx.lineWidth = 1
+    for (let i = 0; i < 22; i += 1) {
+      const y = 50 + i * 13 + Math.random() * 5
+      ctx.beginPath()
+      ctx.moveTo(14 + Math.random() * 30, y)
+      ctx.lineTo(w - 14 - Math.random() * 40, y + (Math.random() - 0.5) * 9)
+      ctx.stroke()
+    }
+    for (let i = 0; i < 16; i += 1) {
+      const x = 24 + i * 29 + Math.random() * 8
+      ctx.beginPath()
+      ctx.moveTo(x, 46)
+      ctx.lineTo(x + (Math.random() - 0.5) * 16, h - 26)
+      ctx.stroke()
+    }
+
+    // the Bay of Bengal along the east, with the Marina beach on it. The sea
+    // goes down after the streets so the grid stops at the water.
+    const coast = () => {
+      ctx.beginPath()
+      ctx.moveTo(w * 0.72, 0)
+      ctx.bezierCurveTo(w * 0.68, h * 0.18, w * 0.77, h * 0.34, w * 0.72, h * 0.5)
+      ctx.bezierCurveTo(w * 0.69, h * 0.66, w * 0.78, h * 0.82, w * 0.74, h)
+    }
+    coast()
+    ctx.lineTo(w, h)
+    ctx.lineTo(w, 0)
+    ctx.closePath()
+    ctx.fillStyle = 'rgba(126, 152, 154, 0.6)'
+    ctx.fill()
+
+    coast()
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = 'rgba(234, 222, 188, 0.95)'
+    ctx.lineWidth = 8
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(74, 96, 94, 0.85)'
+    ctx.lineWidth = 1.8
+    ctx.stroke()
+
+    // the Cooum through the middle, the Adyar across the south
+    const river = (points) => {
+      ctx.beginPath()
+      ctx.moveTo(points[0][0] * w, points[0][1] * h)
+      for (let i = 1; i < points.length; i += 3) {
+        ctx.bezierCurveTo(
+          points[i][0] * w, points[i][1] * h,
+          points[i + 1][0] * w, points[i + 1][1] * h,
+          points[i + 2][0] * w, points[i + 2][1] * h
+        )
+      }
+      ctx.lineCap = 'round'
+      ctx.strokeStyle = 'rgba(126, 150, 148, 0.9)'
+      ctx.lineWidth = 10
+      ctx.stroke()
+      ctx.strokeStyle = 'rgba(78, 100, 98, 0.6)'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+    }
+    river([[0.05, 0.52], [0.18, 0.44], [0.32, 0.6], [0.46, 0.5], [0.56, 0.38], [0.64, 0.48], [0.72, 0.44]])
+    river([[0.07, 0.86], [0.18, 0.78], [0.32, 0.92], [0.48, 0.84], [0.58, 0.74], [0.66, 0.88], [0.75, 0.84]])
+
+    // parks and squares
+    ctx.fillStyle = 'rgba(122, 138, 100, 0.42)'
+    ctx.fillRect(w * 0.14, h * 0.34, 58, 44)
+    ctx.fillRect(w * 0.56, h * 0.68, 46, 32)
+    ctx.strokeStyle = 'rgba(92, 68, 38, 0.5)'
+    ctx.lineWidth = 1.4
+    ctx.strokeRect(w * 0.14, h * 0.34, 58, 44)
+    ctx.strokeRect(w * 0.56, h * 0.68, 46, 32)
+
+    // the districts a case map names
+    ctx.textAlign = 'left'
+    ctx.font = '600 9px "Courier New", monospace'
+    ctx.fillStyle = 'rgba(66, 50, 28, 0.85)'
+    const districts = [
+      ['ANNA NAGAR', 0.24, 0.2],
+      ['EGMORE', 0.44, 0.3],
+      ['CHEPAUK', 0.5, 0.37],
+      ['FORT ST. GEORGE', 0.55, 0.48],
+      ['MYLAPORE', 0.56, 0.61],
+      ['T. NAGAR', 0.32, 0.58],
+      ['ADYAR', 0.36, 0.84],
+      ['MARINA', 0.78, 0.66]
+    ]
+    for (const [label, x, y] of districts) {
+      ctx.fillText(label, w * x, h * y)
+    }
+
+    // compass rose
+    const cx = w - 58
+    const cy = h - 58
+    ctx.strokeStyle = 'rgba(90, 64, 34, 0.5)'
+    ctx.lineWidth = 1.2
+    ctx.beginPath()
+    ctx.arc(cx, cy, 25, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = 'rgba(72, 50, 26, 0.75)'
+    ctx.beginPath()
+    ctx.moveTo(cx, cy - 22)
+    ctx.lineTo(cx + 5, cy + 2)
+    ctx.lineTo(cx - 5, cy + 2)
+    ctx.closePath()
+    ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(cx, cy + 22)
+    ctx.lineTo(cx + 3, cy + 3)
+    ctx.lineTo(cx - 3, cy + 3)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#3a2a16'
+    ctx.font = '700 30px Georgia, "Times New Roman", serif'
+    ctx.fillText('CHENNAI', w * 0.48, 42)
+    ctx.font = '600 11px "Courier New", monospace'
+    ctx.fillStyle = '#6b5434'
+    ctx.fillText('MADRAS · SHEET IV', w * 0.48, 60)
+  })
+}
+
+// The spots a filed place can name, in the map's own fractions: u runs across
+// the sheet and v runs down it. Chepauk is the desk's own corner — the ground
+// across the road from the window — and is where the mark sits until a place
+// is filed.
+const MAP_PLACES = [
+  { label: 'Chepauk', u: 0.68, v: 0.4, pattern: /chepauk|triplicane|wallajah|stadium/i },
+  { label: 'Anna Nagar', u: 0.24, v: 0.2, pattern: /anna nagar|arumbakkam|kilpauk/i },
+  { label: 'Egmore', u: 0.44, v: 0.3, pattern: /egmore|museum|pantheon/i },
+  { label: 'Fort St. George', u: 0.55, v: 0.48, pattern: /fort st\.?\s?george|secretariat|parry/i },
+  { label: 'Mylapore', u: 0.56, v: 0.61, pattern: /mylapore|santhome|mandaveli|kapaleeshwar/i },
+  { label: 'T. Nagar', u: 0.32, v: 0.58, pattern: /t\.?\s?nagar|thyagaraya|panagal/i },
+  { label: 'Adyar', u: 0.36, v: 0.84, pattern: /adyar|gandhi nagar|iit/i },
+  { label: 'Marina', u: 0.78, v: 0.66, pattern: /marina|beach|besant/i }
+]
+
+// The soonest filed line that names one of the map's places. Events are filed
+// with a free-text place, so the map can only mark the ones it knows; a line
+// with a place it does not know is skipped rather than guessed at.
+function nextFiledPlace(list, now = Date.now()) {
+  if (!Array.isArray(list)) return MAP_PLACES[0]
+  const dated = list
+    .filter((item) => item && typeof item.location === 'string' && item.location.trim())
+    .map((item) => ({ item, at: Date.parse(String(item.date) + 'T' + (item.time || '00:00')) }))
+    .filter((entry) => Number.isFinite(entry.at) && entry.at >= now - 86400000)
+    .sort((a, b) => a.at - b.at)
+  for (const entry of dated) {
+    const place = MAP_PLACES.find((item) => item.pattern.test(entry.item.location))
+    if (place) return place
+  }
+  return MAP_PLACES[0]
+}
+
+function portraitTexture() {
+  return canvasTexture(320, 420, (ctx, w, h) => {
+    ctx.fillStyle = '#dccaa6'
+    ctx.fillRect(0, 0, w, h)
+    const glow = ctx.createRadialGradient(w * 0.5, h * 0.42, 20, w * 0.5, h * 0.5, w * 0.8)
+    glow.addColorStop(0, 'rgba(255, 247, 226, 0.55)')
+    glow.addColorStop(1, 'rgba(72, 52, 28, 0.4)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, w, h)
+
+    ctx.fillStyle = '#241a12'
+    ctx.beginPath()
+    ctx.moveTo(w * 0.06, h)
+    ctx.quadraticCurveTo(w * 0.5, h * 0.66, w * 0.94, h)
+    ctx.closePath()
+    ctx.fill()
+
+    // a collared shoulder, then the profile
+    ctx.beginPath()
+    ctx.moveTo(w * 0.56, h * 0.7)
+    ctx.quadraticCurveTo(w * 0.45, h * 0.64, w * 0.43, h * 0.55)
+    ctx.quadraticCurveTo(w * 0.34, h * 0.52, w * 0.38, h * 0.47)
+    ctx.quadraticCurveTo(w * 0.36, h * 0.4, w * 0.41, h * 0.33)
+    ctx.quadraticCurveTo(w * 0.46, h * 0.23, w * 0.56, h * 0.26)
+    ctx.quadraticCurveTo(w * 0.67, h * 0.29, w * 0.68, h * 0.38)
+    ctx.quadraticCurveTo(w * 0.69, h * 0.45, w * 0.73, h * 0.47)
+    ctx.quadraticCurveTo(w * 0.68, h * 0.51, w * 0.65, h * 0.52)
+    ctx.quadraticCurveTo(w * 0.64, h * 0.58, w * 0.61, h * 0.64)
+    ctx.quadraticCurveTo(w * 0.58, h * 0.7, w * 0.56, h * 0.7)
+    ctx.closePath()
+    ctx.fill()
+  })
+}
+
+function globeTexture() {
+  return canvasTexture(512, 256, (ctx, w, h) => {
+    const base = ctx.createLinearGradient(0, 0, 0, h)
+    base.addColorStop(0, '#c9b184')
+    base.addColorStop(0.5, '#ddc9a1')
+    base.addColorStop(1, '#c2aa7c')
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, w, h)
+
+    ctx.strokeStyle = 'rgba(104, 80, 46, 0.26)'
+    ctx.lineWidth = 1
+    for (let x = 0; x <= w; x += w / 12) {
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, h)
+      ctx.stroke()
+    }
+    for (let y = h / 6; y < h; y += h / 6) {
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(w, y)
+      ctx.stroke()
+    }
+
+    const blob = (cx, cy, rx, ry, tilt) => {
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.rotate(tilt)
+      ctx.beginPath()
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+      ctx.fillStyle = '#8d7f57'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(72, 56, 30, 0.7)'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+      ctx.restore()
+    }
+    blob(w * 0.22, h * 0.33, w * 0.08, h * 0.13, -0.16)
+    blob(w * 0.27, h * 0.63, w * 0.045, h * 0.14, 0.12)
+    blob(w * 0.5, h * 0.34, w * 0.055, h * 0.1, 0.05)
+    blob(w * 0.53, h * 0.62, w * 0.07, h * 0.16, -0.06)
+    blob(w * 0.72, h * 0.36, w * 0.13, h * 0.15, 0.04)
+    blob(w * 0.84, h * 0.7, w * 0.045, h * 0.06, 0.1)
+    ctx.fillStyle = '#8d7f57'
+    for (const [x, y, r] of [[0.34, 0.25, 0.012], [0.66, 0.5, 0.01], [0.78, 0.52, 0.008], [0.42, 0.78, 0.009]]) {
+      ctx.beginPath()
+      ctx.arc(w * x, h * y, w * r, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  })
+}
+
+function clockFaceTexture() {
+  return canvasTexture(512, 512, (ctx, w, h) => {
+    const cx = w / 2
+    const cy = h / 2
+    const r = w * 0.475
+    const face = ctx.createRadialGradient(cx * 0.82, cy * 0.72, r * 0.08, cx, cy, r)
+    face.addColorStop(0, '#f8f1dd')
+    face.addColorStop(0.7, '#ecdfc0')
+    face.addColorStop(1, '#d6c39d')
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    ctx.fillStyle = face
+    ctx.fill()
+
+    for (let i = 0; i < 60; i += 1) {
+      const angle = (i / 60) * Math.PI * 2
+      const major = i % 5 === 0
+      const outer = r * 0.9
+      const inner = r * (major ? 0.82 : 0.86)
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner)
+      ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer)
+      ctx.strokeStyle = major ? 'rgba(46, 34, 20, 0.85)' : 'rgba(70, 54, 32, 0.5)'
+      ctx.lineWidth = major ? 5 : 2
+      ctx.stroke()
+    }
+
+    const numerals = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI']
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#2b2015'
+    for (let i = 0; i < 12; i += 1) {
+      const angle = (i / 12) * Math.PI * 2 - Math.PI / 2
+      ctx.font = '600 ' + (i % 3 === 0 ? 44 : 38) + 'px Georgia, "Times New Roman", serif'
+      ctx.fillText(numerals[i], cx + Math.cos(angle) * r * 0.68, cy + Math.sin(angle) * r * 0.68)
+    }
+
+    ctx.font = '500 15px "Courier New", monospace'
+    ctx.fillStyle = '#6b5638'
+    ctx.fillText('CASEBOOK & CO.', cx, cy + r * 0.42)
+  })
+}
+
+function bookcaseModel() {
+  const group = new THREE.Group()
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x2b1a10, roughness: 0.84, metalness: 0.04 })
+  const shelfMat = new THREE.MeshStandardMaterial({ color: 0x3a2618, roughness: 0.8 })
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc7a15b, roughness: 0.4, metalness: 0.85 })
+  const W = 2.05
+  const H = 2.9
+  const D = 0.4
+
+  const back = new THREE.Mesh(
+    new THREE.BoxGeometry(W - 0.12, H - 0.14, 0.03),
+    new THREE.MeshStandardMaterial({ color: 0x150d08, roughness: 0.95 })
+  )
+  back.position.set(0, H / 2, -D / 2 + 0.03)
+  group.add(back)
+
+  for (const x of [-W / 2 + 0.055, W / 2 - 0.055]) {
+    group.add(makeBox(0.11, H, D, frameMat, x, H / 2, 0))
+  }
+  group.add(makeBox(W, 0.1, D + 0.04, frameMat, 0, H - 0.05, 0))
+  group.add(makeBox(W + 0.12, 0.055, D + 0.09, shelfMat, 0, H + 0.02, 0))
+  group.add(makeBox(W, 0.12, D + 0.05, frameMat, 0, 0.06, 0))
+  for (const y of [0.78, 1.5, 2.22]) {
+    group.add(makeBox(W - 0.16, 0.035, D - 0.03, shelfMat, 0, y, 0))
+  }
+
+  // File after file, spine out. Widths, heights and the occasional gap come
+  // from the seeded build, so one shelf reads as used rather than listed.
+  const palette = [0x4b2018, 0x2c3b2b, 0x3c2a19, 0x1f2d3d, 0x5b3a1f, 0x6c2a22, 0x26333b, 0x513a25]
+  const tiers = [
+    { base: 0.16, gap: 0.62 },
+    { base: 0.815, gap: 0.685 },
+    { base: 1.535, gap: 0.685 },
+    { base: 2.255, gap: 0.635 }
+  ]
+  tiers.forEach((tier, tierIndex) => {
+    let x = -W / 2 + 0.14
+    let count = 0
+    while (x < W / 2 - 0.2) {
+      if (Math.random() < 0.09) {
+        x += 0.05 + Math.random() * 0.12
+        continue
+      }
+      const width = 0.045 + Math.random() * 0.05
+      if (x + width > W / 2 - 0.12) break
+      const height = Math.min(tier.gap - 0.06, 0.27 + Math.random() * 0.17)
+      const depth = 0.23 + Math.random() * 0.07
+      const material = new THREE.MeshStandardMaterial({
+        color: palette[(tierIndex * 3 + count) % palette.length],
+        roughness: 0.78,
+        metalness: 0.04
+      })
+      const book = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material)
+      book.position.set(x + width / 2, tier.base + height / 2, 0.03)
+      book.rotation.z = (Math.random() - 0.5) * 0.035
+      book.receiveShadow = true
+      group.add(book)
+      if (count % 3 === 1) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.013, 0.004), goldMat)
+        band.position.set(book.position.x, tier.base + height * 0.74, 0.03 + depth / 2 + 0.003)
+        group.add(band)
+      }
+      x += width + 0.004
+      count += 1
+    }
+  })
+
+  // the last few files, laid flat
+  for (let i = 0; i < 3; i += 1) {
+    const lying = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34 - i * 0.02, 0.045, 0.24),
+      new THREE.MeshStandardMaterial({ color: palette[(i + 2) % palette.length], roughness: 0.8 })
+    )
+    lying.position.set(-0.62, 2.285 + i * 0.05, 0.04)
+    lying.rotation.y = 0.08
+    lying.castShadow = true
+    group.add(lying)
+  }
+
+  // a paper globe on a brass meridian
+  const globe = new THREE.Group()
+  globe.position.set(0.6, 2.94, 0.02)
+  const globeBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.03, 20), goldMat)
+  globeBase.position.y = 0.015
+  globe.add(globeBase)
+  const globeStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 10), goldMat)
+  globeStem.position.y = 0.075
+  globe.add(globeStem)
+  const meridian = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.007, 8, 40), goldMat)
+  meridian.position.y = 0.28
+  meridian.rotation.y = Math.PI / 2
+  globe.add(meridian)
+  const tilt = new THREE.Group()
+  tilt.position.y = 0.28
+  tilt.rotation.z = 0.41
+  const spin = new THREE.Group()
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.165, 32, 24),
+    new THREE.MeshStandardMaterial({ map: globeTexture(), roughness: 0.78, metalness: 0.04 })
+  )
+  sphere.castShadow = true
+  spin.add(sphere)
+  tilt.add(spin)
+  globe.add(tilt)
+  group.add(globe)
+
+  return { group, globe: spin }
+}
+
+function coatStandModel() {
+  const group = new THREE.Group()
+  const wood = new THREE.MeshStandardMaterial({ color: 0x241609, roughness: 0.72, metalness: 0.08 })
+  const brass = new THREE.MeshStandardMaterial({ color: 0xb28a45, roughness: 0.34, metalness: 0.9 })
+  const wool = new THREE.MeshStandardMaterial({ color: 0x34373e, roughness: 0.94, side: THREE.DoubleSide })
+  const lapelMat = new THREE.MeshStandardMaterial({ color: 0x434750, roughness: 0.9 })
+  const felt = new THREE.MeshStandardMaterial({ color: 0x292624, roughness: 0.92 })
+  const leather = new THREE.MeshStandardMaterial({ color: 0x4d3520, roughness: 0.72 })
+
+  for (let i = 0; i < 3; i += 1) {
+    const angle = (i / 3) * Math.PI * 2
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.05, 0.42), wood)
+    foot.position.set(Math.sin(angle) * 0.18, 0.03, Math.cos(angle) * 0.18)
+    foot.rotation.y = angle
+    foot.castShadow = true
+    group.add(foot)
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.09, 14), brass)
+  hub.position.y = 0.08
+  group.add(hub)
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.034, 1.92, 12),
+    new THREE.MeshStandardMaterial({ color: 0x33200f, roughness: 0.68, metalness: 0.1 })
+  )
+  pole.position.y = 1.02
+  pole.castShadow = true
+  group.add(pole)
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.014, 8, 20), brass)
+  collar.rotation.x = Math.PI / 2
+  collar.position.y = 1.52
+  group.add(collar)
+
+  // three hooks, so the stand is a stand even with nothing on it
+  for (let i = 0; i < 3; i += 1) {
+    const angle = (i / 3) * Math.PI * 2 + 0.5
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.25, 8), brass)
+    arm.position.set(Math.sin(angle) * 0.1, 1.63, Math.cos(angle) * 0.1)
+    arm.rotation.set(Math.cos(angle) * 0.7, 0, -Math.sin(angle) * 0.7)
+    group.add(arm)
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.021, 10, 8), brass)
+    tip.position.set(Math.sin(angle) * 0.2, 1.72, Math.cos(angle) * 0.2)
+    group.add(tip)
+  }
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 10), brass)
+  knob.position.y = 1.99
+  group.add(knob)
+
+  // the hat, waiting where it was left
+  const hat = new THREE.Group()
+  hat.position.set(0.01, 2.02, 0.01)
+  hat.rotation.set(0.03, 0.32, 0.05)
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.215, 0.012, 28), felt)
+  brim.castShadow = true
+  hat.add(brim)
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.12, 0.13, 22), felt)
+  crown.position.y = 0.07
+  crown.castShadow = true
+  hat.add(crown)
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.121, 0.122, 0.032, 22), leather)
+  band.position.y = 0.026
+  hat.add(band)
+  group.add(hat)
+
+  // the overcoat over the hooks
+  const coat = new THREE.Group()
+  coat.position.set(0.03, 0, 0.07)
+  coat.rotation.y = 0.45
+  const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), wool)
+  shoulders.scale.set(1.3, 0.52, 0.9)
+  shoulders.position.y = 1.55
+  shoulders.castShadow = true
+  coat.add(shoulders)
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.245, 0.78, 16, 1, true), wool)
+  body.position.y = 1.17
+  body.castShadow = true
+  coat.add(body)
+  const coatCollar = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.034, 8, 18), wool)
+  coatCollar.rotation.x = Math.PI / 2
+  coatCollar.position.y = 1.6
+  coat.add(coatCollar)
+  for (const side of [-1, 1]) {
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.042, 0.52, 10), wool)
+    sleeve.position.set(side * 0.19, 1.3, 0)
+    sleeve.rotation.z = side * 0.17
+    sleeve.castShadow = true
+    coat.add(sleeve)
+  }
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.022, 8, 20), leather)
+  belt.rotation.x = Math.PI / 2
+  belt.position.y = 1.03
+  coat.add(belt)
+  // lapels and buttons, so the coat is a coat and not a dark cone
+  for (const side of [-1, 1]) {
+    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.3, 0.018), lapelMat)
+    lapel.position.set(side * 0.062, 1.44, 0.155)
+    lapel.rotation.z = side * 0.15
+    lapel.rotation.x = -0.08
+    coat.add(lapel)
+  }
+  for (let i = 0; i < 3; i += 1) {
+    const button = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12), brass)
+    button.rotation.x = Math.PI / 2
+    button.position.set(-0.045, 1.33 - i * 0.115, 0.198 - i * 0.012)
+    coat.add(button)
+  }
+  group.add(coat)
+
+  return group
+}
+
+function frameModel(texture, width, height) {
+  const group = new THREE.Group()
+  const brass = new THREE.MeshStandardMaterial({ color: 0x9a7536, roughness: 0.44, metalness: 0.8 })
+  const backing = new THREE.Mesh(
+    new THREE.BoxGeometry(width + 0.08, height + 0.08, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x1a120b, roughness: 0.9 })
+  )
+  backing.position.z = 0.02
+  group.add(backing)
+  const art = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9, metalness: 0 })
+  )
+  art.position.z = 0.041
+  group.add(art)
+  const bar = 0.04
+  for (const [bw, bh, x, y] of [
+    [width + 0.08, bar, 0, height / 2 + bar / 2],
+    [width + 0.08, bar, 0, -height / 2 - bar / 2],
+    [bar, height, -width / 2 - bar / 2, 0],
+    [bar, height, width / 2 + bar / 2, 0]
+  ]) {
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.06), brass)
+    edge.position.set(x, y, 0.045)
+    edge.castShadow = true
+    group.add(edge)
+  }
+  return group
+}
+
+function wallClockModel() {
+  const group = new THREE.Group()
+  const brass = new THREE.MeshStandardMaterial({ color: 0xa8834a, roughness: 0.36, metalness: 0.88 })
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.08, 48), brass)
+  body.rotation.x = Math.PI / 2
+  body.position.z = 0.04
+  body.castShadow = true
+  group.add(body)
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.022, 10, 48), brass)
+  rim.position.z = 0.083
+  group.add(rim)
+  const face = new THREE.Mesh(
+    new THREE.CircleGeometry(0.278, 48),
+    new THREE.MeshStandardMaterial({ map: clockFaceTexture(), roughness: 0.7, metalness: 0.02 })
+  )
+  face.position.z = 0.083
+  group.add(face)
+  const glass = new THREE.Mesh(
+    new THREE.CircleGeometry(0.278, 48),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff, roughness: 0.06, transparent: true, opacity: 0.12, depthWrite: false
+    })
+  )
+  glass.position.z = 0.092
+  group.add(glass)
+
+  const hands = new THREE.Group()
+  hands.position.z = 0.1
+  group.add(hands)
+  const handMat = new THREE.MeshStandardMaterial({ color: 0x1c1610, roughness: 0.5, metalness: 0.3 })
+  const hourPivot = new THREE.Group()
+  const hour = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.14, 0.006), handMat)
+  hour.position.y = 0.062
+  hourPivot.add(hour)
+  const minutePivot = new THREE.Group()
+  const minute = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.21, 0.005), handMat)
+  minute.position.y = 0.093
+  minutePivot.add(minute)
+  hands.add(hourPivot, minutePivot)
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.012, 16), brass)
+  hub.rotation.x = Math.PI / 2
+  hub.position.z = 0.008
+  hands.add(hub)
+
+  return { group, hourPivot, minutePivot }
+}
+
+// Dust in the air, only really visible where the lamp catches it. The points
+// drift up and settle back to the floor of the volume, so the room breathes
+// without anything ever needing to be reset.
+function dustMotes() {
+  const count = 140
+  const positions = new Float32Array(count * 3)
+  const data = []
+  for (let i = 0; i < count; i += 1) {
+    const mote = {
+      x: -3.4 + Math.random() * 6.8,
+      y: 0.7 + Math.random() * 2.4,
+      z: -2.8 + Math.random() * 5,
+      speed: 0.012 + Math.random() * 0.035,
+      phase: Math.random() * Math.PI * 2,
+      sway: 0.3 + Math.random() * 0.7
+    }
+    data.push(mote)
+    positions[i * 3] = mote.x
+    positions[i * 3 + 1] = mote.y
+    positions[i * 3 + 2] = mote.z
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  const texture = canvasTexture(32, 32, (ctx, w, h) => {
+    const glow = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2)
+    glow.addColorStop(0, 'rgba(255, 236, 200, 1)')
+    glow.addColorStop(0.4, 'rgba(255, 220, 170, 0.5)')
+    glow.addColorStop(1, 'rgba(255, 210, 150, 0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, w, h)
+  })
+  const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+    map: texture,
+    color: 0xffd9a6,
+    size: 0.038,
+    transparent: true,
+    opacity: 0.1,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true
+  }))
+  points.frustumCulled = false
+  return { points, data }
+}
+
+function studyRoom() {
+  const group = new THREE.Group()
+
+  const bookcase = bookcaseModel()
+  bookcase.group.position.set(4.08, -0.68, -3.42)
+  group.add(bookcase.group)
+
+  const stand = coatStandModel()
+  stand.position.set(-4.3, -0.68, -2.35)
+  group.add(stand)
+
+  const map = frameModel(chennaiMapTexture(), 1.0, 0.74)
+  map.position.set(-4.72, 2.62, -3.7)
+  group.add(map)
+
+  // The mark is its own mesh, not paint, so a filed place can move it.
+  const mapMark = new THREE.Group()
+  mapMark.position.set(0, 0, 0.05)
+  const markMat = new THREE.MeshBasicMaterial({ color: 0xa33a28, transparent: true, opacity: 0.92 })
+  const markRing = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.005, 8, 28), markMat)
+  mapMark.add(markRing)
+  for (const [mw, mh, mx, my] of [[0.011, 0.058, 0, 0], [0.058, 0.011, 0, 0]]) {
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(mw, mh, 0.004), markMat)
+    tick.position.set(mx, my, 0.001)
+    mapMark.add(tick)
+  }
+  map.add(mapMark)
+
+  const portrait = frameModel(portraitTexture(), 0.58, 0.76)
+  portrait.position.set(1.93, 3.32, -3.7)
+  group.add(portrait)
+
+  const clock = wallClockModel()
+  clock.group.position.set(0.42, 3.28, -3.69)
+  group.add(clock.group)
+
+  // --- the flanks, so dragging the room does not find bare wall
+  const rug = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 2.6),
+    new THREE.MeshStandardMaterial({ map: rugTexture(), roughness: 0.98, metalness: 0 })
+  )
+  rug.rotation.x = -Math.PI / 2
+  rug.position.set(-6.15, -0.672, 1)
+  rug.receiveShadow = true
+  group.add(rug)
+
+  const chair = armchairModel()
+  chair.position.set(-6.4, -0.68, -2.05)
+  chair.rotation.y = 1.15
+  group.add(chair)
+
+  const gramophone = gramophoneTableModel()
+  gramophone.position.set(-7.6, -0.68, -2.7)
+  gramophone.rotation.y = 0.6
+  group.add(gramophone)
+
+  const photograph = frameModel(photoTexture(), 0.54, 0.66)
+  photograph.position.set(-6.65, 2.46, -3.7)
+  group.add(photograph)
+
+  const cabinet = cardCatalogueModel()
+  cabinet.position.set(6.4, -0.68, -3.38)
+  group.add(cabinet)
+
+  const palm = pottedPalmModel()
+  palm.position.set(7.9, -0.68, -2.9)
+  group.add(palm)
+
+  const certificate = frameModel(certificateTexture(), 0.56, 0.72)
+  certificate.position.set(6.4, 2.5, -3.7)
+  group.add(certificate)
+
+  const floorLamp = floorLampModel()
+  floorLamp.position.set(8.55, -0.68, -1.9)
+  group.add(floorLamp)
+
+  const motes = dustMotes()
+  group.add(motes.points)
+
+  return {
+    group,
+    globe: bookcase.globe,
+    clock,
+    motes: motes.points,
+    moteData: motes.data,
+    mapMark,
+    catalogue: cabinet
+  }
+}
+
 // ----------------------------------------------------------- compatibility
 
 function makeBox(w, h, d, material, x, y, z) {
@@ -620,7 +1369,9 @@ export default function DeskScene({
   watchRef,
   timekeeperOpen = false,
   sound = true,
-  reduceMotion = false
+  reduceMotion = false,
+  menuInset = 0,
+  scheduleEvents = []
 }) {
   const canvasRef = useRef(null)
   const tooltipRef = useRef(null)
@@ -633,12 +1384,17 @@ export default function DeskScene({
     active,
     notes,
     reduceMotion,
+    timekeeperOpen: Boolean(timekeeperOpen),
     ringing: alarmRinging && !timekeeperOpen
   })
   const callbacksRef = useRef({ onToggleLamp, onOpenFolio, onOpenNotes, onOpenStopwatch })
   const applyNotesRef = useRef(null)
   const applyWeatherRef = useRef(null)
+  const applyPlaceRef = useRef(null)
+  const scheduleEventsRef = useRef(scheduleEvents)
   const weatherRef = useRef(weather)
+  const menuInsetRef = useRef(menuInset)
+  const resizeRef = useRef(null)
 
   useEffect(() => {
     stateRef.current.lampOn = lampOn
@@ -647,6 +1403,11 @@ export default function DeskScene({
   useEffect(() => {
     stateRef.current.reduceMotion = Boolean(reduceMotion)
   }, [reduceMotion])
+
+  useEffect(() => {
+    menuInsetRef.current = menuInset
+    resizeRef.current?.()
+  }, [menuInset])
 
   useEffect(() => {
     stateRef.current.active = active
@@ -663,6 +1424,11 @@ export default function DeskScene({
   }, [notes])
 
   useEffect(() => {
+    scheduleEventsRef.current = scheduleEvents
+    applyPlaceRef.current?.(scheduleEvents)
+  }, [scheduleEvents])
+
+  useEffect(() => {
     folioRef.current?.(Boolean(folioOpen))
   }, [folioOpen])
 
@@ -677,6 +1443,7 @@ export default function DeskScene({
   // rings on behind it, which is all a shut watch has to say.
   useEffect(() => {
     const caseOpen = Boolean(timekeeperOpen)
+    stateRef.current.timekeeperOpen = caseOpen
     if (!alarmRinging) answeredAlarm.current = false
     else if (caseOpen) answeredAlarm.current = true
     const wasRinging = stateRef.current.ringing
@@ -731,8 +1498,13 @@ export default function DeskScene({
     const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 60)
     const basePosition = LOOK_AT.clone().add(CAMERA_OFFSET)
     const target = LOOK_AT.clone()
+    // The window's head rail stands a few degrees above where the desk alone
+    // would aim, so the aim is lifted to take the whole window in. The camera
+    // keeps its place: it looks up rather than backing away, which would shrink
+    // the desk.
+    const aim = target.clone()
     camera.position.copy(basePosition)
-    camera.lookAt(target)
+    camera.lookAt(aim)
 
     // -------------------------------------------------------------- lights
     const hemisphere = new THREE.HemisphereLight(ON_SKY.clone(), ON_GROUND.clone(), 0.55)
@@ -768,6 +1540,17 @@ export default function DeskScene({
     const wallWash = new THREE.PointLight(0xffc78c, 4.5, 6.5, 1.35)
     wallWash.position.set(1.2, 2.55, -1.9)
     scene.add(wallWash)
+
+    // A corner that is only furniture still has to read: a low warm light on
+    // the coat stand and the map, following the lamp like the rest of the room.
+    const cornerFill = new THREE.PointLight(0xffcf9a, 5.2, 7.5, 1.3)
+    cornerFill.position.set(-5.45, 1.5, -0.9)
+    scene.add(cornerFill)
+
+    // the same for the right-hand wall, where the catalogue and the palm stand
+    const sideFill = new THREE.PointLight(0xffcf9a, 3.8, 8, 1.4)
+    sideFill.position.set(6.5, 1.8, -1.3)
+    scene.add(sideFill)
 
     // -------------------------------------------------------------- the room
     const wood = woodTexture()
@@ -1005,7 +1788,6 @@ export default function DeskScene({
     let watchOpenAt = -Infinity
     let watchCloseAt = -Infinity
     let watchOpened = false
-    let watchTimer = 0
     let nextRingAt = 0
     let lidOpenFrom = 0
     let lidCloseFrom = Math.PI
@@ -1015,7 +1797,6 @@ export default function DeskScene({
     // The case and the watch are one mechanism: raising either springs the
     // cover off its catch, and putting the case away latches it shut again.
     if (watchRef) watchRef.current = (open) => {
-      window.clearTimeout(watchTimer)
       if (open) {
         if (watchOpened) return
         watchOpened = true
@@ -1332,6 +2113,12 @@ export default function DeskScene({
     pen.add(nib)
     scene.add(pen)
 
+    // ------------------------------------------------------------- the study
+    // The bookcase, the coat stand, the framed papers, the wall clock and the
+    // dust are built last so the desk's own objects keep their place in front.
+    const study = studyRoom()
+    scene.add(study.group)
+
     // ----------------------------------------------------------- interactives
     const interactive = []
     const register = (root, action, label) => {
@@ -1340,8 +2127,18 @@ export default function DeskScene({
       root.userData.hovered = false
       interactive.push(root)
     }
+    // The mark on the case map follows the soonest filed place, and stays on
+    // Chepauk when nothing is filed.
+    const placeMapMark = (list) => {
+      const spot = nextFiledPlace(list)
+      study.mapMark.position.set((spot.u - 0.5) * 1.0, (0.5 - spot.v) * 0.74, 0.05)
+    }
+    placeMapMark(scheduleEventsRef.current)
+    applyPlaceRef.current = placeMapMark
+
     register(lamp, 'lamp', 'Lamp — switch the light')
     register(folio, 'folio', 'Open the casebook')
+    register(study.catalogue, 'catalogue', 'Card catalogue — open the casebook')
     register(watch, 'watch', 'Pocket watch — open the timekeeper')
     noteMeshes.forEach((entry) => register(entry.group, 'notes', 'Read the notes on the wall'))
 
@@ -1354,6 +2151,10 @@ export default function DeskScene({
     let lastPointerX = 0
     let yaw = 0
     let yawTarget = 0
+    let yawLimit = 0.5
+    const turnBy = (delta) => {
+      yawTarget = THREE.MathUtils.clamp(yawTarget + delta, -yawLimit, yawLimit)
+    }
 
     const tooltip = tooltipRef.current
     const setTooltip = (text, x, y) => {
@@ -1389,7 +2190,7 @@ export default function DeskScene({
         const delta = event.clientX - lastPointerX
         lastPointerX = event.clientX
         dragDistance += Math.abs(delta)
-        yawTarget = THREE.MathUtils.clamp(yawTarget + delta * 0.0045, -0.5, 0.5)
+        turnBy(delta * 0.0045)
         if (tooltip) tooltip.style.opacity = '0'
         return
       }
@@ -1415,7 +2216,7 @@ export default function DeskScene({
     }
 
     const onPointerDown = (event) => {
-      if (!stateRef.current.active) return
+      if (!stateRef.current.active && !stateRef.current.timekeeperOpen) return
       dragging = true
       dragDistance = 0
       lastPointerX = event.clientX
@@ -1423,7 +2224,8 @@ export default function DeskScene({
     }
 
     const onPointerUp = (event) => {
-      if (!stateRef.current.active) return
+      const live = stateRef.current.active
+      if (!live && !stateRef.current.timekeeperOpen) return
       const wasDragging = dragging
       dragging = false
       renderer.domElement.style.cursor = hoveredRoot ? 'pointer' : 'grab'
@@ -1432,7 +2234,13 @@ export default function DeskScene({
       if (!root) return
       const action = root.userData.action
       const callbacks = callbacksRef.current
+      // With the timekeeper up, the watch still answers a tap and puts it away.
+      if (!live) {
+        if (action === 'watch') callbacks.onOpenStopwatch?.()
+        return
+      }
       if (action === 'lamp') callbacks.onToggleLamp?.()
+      else if (action === 'catalogue') callbacks.onOpenFolio?.()
       else if (action === 'folio') {
         // Let the leather covers swing out first, then hand over to the paper.
         // Reduced motion has no swing to wait for, so the paper comes at once.
@@ -1450,10 +2258,6 @@ export default function DeskScene({
         }
       }
       else if (action === 'watch') {
-        // The first tap is a press on the crown: the lid springs back off the
-        // dial, and once it is lying open the timekeeper sheet follows. After
-        // that the watch is already open, so a tap just brings the sheet back.
-        window.clearTimeout(watchTimer)
         // A tap on a ringing watch is the answer to it: the alarm clears where
         // it lies and the cover latches, without the case being raised.
         if (stateRef.current.ringing) {
@@ -1463,8 +2267,7 @@ export default function DeskScene({
         if (watchOpened) callbacks.onOpenStopwatch?.()
         else {
           watchRef?.current?.(true)
-          // the case follows the lid, and gives up if the tap is undone again
-          watchTimer = window.setTimeout(() => callbacksRef.current.onOpenStopwatch?.(), 440)
+          callbacks.onOpenStopwatch?.()
         }
       }
       else if (action === 'notes') callbacks.onOpenNotes?.()
@@ -1480,29 +2283,58 @@ export default function DeskScene({
       renderer.domElement.style.cursor = 'grab'
     }
 
+    // Arrow keys turn the room and Home faces the desk again, so the look
+    // around does not need a mouse. Keys typed into a field are left alone.
+    const onKeyDown = (event) => {
+      if (!stateRef.current.active) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      const target = event.target
+      const tag = String(target?.tagName || '').toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return
+      const turn = { ArrowLeft: -0.125, ArrowRight: 0.125, Home: 0, 0: 0 }[event.key]
+      if (turn === undefined) return
+      turnBy(turn)
+      event.preventDefault()
+    }
+
     renderer.domElement.style.cursor = 'grab'
+    window.addEventListener('keydown', onKeyDown)
     renderer.domElement.addEventListener('pointermove', onPointerMove)
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
     renderer.domElement.addEventListener('pointerup', onPointerUp)
     renderer.domElement.addEventListener('pointerleave', onPointerLeave)
 
     // ------------------------------------------------------------- resizing
+    // The menu bar sits on top of the canvas, so the room is framed for the
+    // strip below it: the view offset lifts the frame's top to the bar's lower
+    // edge, and the bar covers the overscan above it instead of the window and
+    // the moon. The offset also keeps the strip's own scale rather than
+    // stretching the room over the taller canvas.
     const applyCamera = () => {
-      const width = window.innerWidth
-      const height = Math.max(1, window.innerHeight)
-      const aspect = width / height
+      const width = Math.max(1, Math.round(window.innerWidth))
+      const height = Math.max(1, Math.round(window.innerHeight))
+      const inset = Math.min(Math.max(0, Math.round(menuInsetRef.current)), Math.floor(height * 0.4))
+      const stage = Math.max(1, height - inset)
+      const aspect = width / stage
       const portrait = aspect < 0.95
       const fit = THREE.MathUtils.clamp(1.5 / aspect, 1, 1.55)
       basePosition.copy(target).add(CAMERA_OFFSET.clone().multiplyScalar(fit))
-      camera.fov = portrait ? 60 : 40
-      camera.aspect = aspect
-      camera.updateProjectionMatrix()
+      camera.fov = portrait ? 60 : 46
+      yawLimit = portrait ? 0.72 : 0.5
+      turnBy(0)
+      // Both views lift the aim to take in the window head. The narrow view
+      // lifts harder: its frame runs further down the desk's front, and without
+      // it the floor below the desk is the lower third of the window.
+      aim.copy(target)
+      aim.y += Math.tan(portrait ? 0.13 : 0.085) * CAMERA_OFFSET.length() * fit
+      camera.setViewOffset(width, stage, 0, -inset, width, height)
       renderer.setSize(width, height)
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8))
       camera.position.copy(basePosition)
-      camera.lookAt(target)
+      camera.lookAt(aim)
     }
     applyCamera()
+    resizeRef.current = applyCamera
     window.addEventListener('resize', applyCamera)
 
     // ----------------------------------------------------------- animation
@@ -1573,6 +2405,8 @@ export default function DeskScene({
       hemisphere.intensity = 0.46 + 0.1 * lampMix
       roomBounce.intensity = 2.2 + 6.8 * lampMix
       wallWash.intensity = 2.6 + 1.9 * lampMix
+      cornerFill.intensity = 2 + 7.4 * lampMix
+      sideFill.intensity = 0.7 + 3.6 * lampMix
       scene.background.copy(OFF_BG).lerp(ON_BG, lampMix)
       scene.fog.color.copy(OFF_FOG).lerp(ON_FOG, lampMix)
       hemisphere.color.copy(OFF_SKY).lerp(ON_SKY, lampMix)
@@ -1611,12 +2445,21 @@ export default function DeskScene({
       const moonPos = sunPlacement(nightHour, {
         sunrise: today.sunset, sunset: today.sunset + nightLength, polar: null
       })
+      // The night window comes from the app's clock, but the weather place can
+      // keep another timezone's day: that reading put the arc at 1.47 and the
+      // disc beyond the pane. It is kept on the glass whatever the window says,
+      // and it rides above the skyline, never half behind the city.
+      const moonArc = THREE.MathUtils.clamp(moonPos.arc, 0.16, 0.84)
       view.moon.position.set(
-        -3.6 + (moonPos.arc - 0.5) * 1.4,
-        1.8 + moonPos.height * 1.2,
+        -3.6 + (moonArc - 0.5) * 1.4,
+        2.6 + Math.min(1, moonPos.height) * 0.65,
         -7.73
       )
-      view.moon.material.opacity = (1 - daylight) * clearness * 0.95
+      // Weather dims the moon without ever hiding it: even a storm leaves the
+      // disc readable through the cloud, and a stray daytime reading (the app's
+      // clock) does not fade it out of the window entirely.
+      view.moon.material.opacity =
+        (0.6 + 0.4 * (1 - daylight)) * (0.75 + 0.25 * clearness)
       view.stars.material.opacity = Math.pow(1 - daylight, 2) * (kind === 'sun' ? 1 : kind === 'cloud' ? 0.3 : 0.06) * 0.9
 
       // clouds thicken and thin with the weather
@@ -1682,6 +2525,9 @@ export default function DeskScene({
       secondGroup.rotation.z = -(seconds / 60) * Math.PI * 2
       minuteHand.rotation.z = -(minutes / 60) * Math.PI * 2
       hourHand.rotation.z = -(hours / 12) * Math.PI * 2
+      // the brass clock on the wall keeps the same hour as the watch
+      study.clock.minutePivot.rotation.z = -(minutes / 60) * Math.PI * 2
+      study.clock.hourPivot.rotation.z = -(hours / 12) * Math.PI * 2
 
       // The cover is a mechanism, not a tween. Opening: the bow is pressed, the
       // catch lets go and the spring throws the cover back past the hinge in
@@ -1729,13 +2575,34 @@ export default function DeskScene({
       const buzz = ringing && !still ? Math.sin(elapsed * 35) : 0
       watch.position.y = TABLE_Y + Math.abs(buzz) * 0.012
       watch.rotation.z = buzz * 0.02
-      duckAmbience(ringing)
       const darkness = 1 - Math.max(daylight, lampMix)
       alarmLight.intensity = ringing ? 1.2 + 2.2 * darkness : 0
 
       // the weather needle settles onto the new reading
       needleAngle += (needleTarget - needleAngle) * Math.min(1, dt * 5)
       needlePivot.rotation.z = -(needleAngle * Math.PI) / 180
+
+      // The study, quietly: the globe keeps turning, the dust hangs in the
+      // lamp, and neither moves when the desk has been asked to keep still.
+      study.motes.material.opacity = 0.03 + 0.17 * lampMix
+      if (!still) {
+        study.globe.rotation.y += dt * 0.055
+        const motePositions = study.motes.geometry.attributes.position.array
+        for (let i = 0; i < study.moteData.length; i += 1) {
+          const mote = study.moteData[i]
+          mote.y += mote.speed * dt
+          mote.x += Math.sin(elapsed * mote.sway + mote.phase) * dt * 0.012
+          if (mote.y > 3.1) {
+            mote.y = 0.7
+            mote.x = -3.2 + Math.random() * 6.4
+            mote.z = -2.6 + Math.random() * 4.6
+          }
+          motePositions[i * 3] = mote.x
+          motePositions[i * 3 + 1] = mote.y
+          motePositions[i * 3 + 2] = mote.z
+        }
+        study.motes.geometry.attributes.position.needsUpdate = true
+      }
 
       // the trifold: shut on the table, unfolding into the open spread. With
       // reduced motion it is simply already there, the way the page folio
@@ -1776,7 +2643,7 @@ export default function DeskScene({
       desired.x += parallax.x * 0.18
       desired.y -= parallax.y * 0.1
       camera.position.lerp(desired, Math.min(1, dt * 6))
-      camera.lookAt(target)
+      camera.lookAt(aim)
 
       renderer.render(scene, camera)
     }
@@ -1784,18 +2651,19 @@ export default function DeskScene({
 
     return () => {
       cancelAnimationFrame(raf)
+      resizeRef.current = null
       window.removeEventListener('resize', applyCamera)
+      window.removeEventListener('keydown', onKeyDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave)
       applyNotesRef.current = null
       applyWeatherRef.current = null
+      applyPlaceRef.current = null
       folioRef.current = null
       if (watchRef) watchRef.current = null
       window.clearTimeout(folioTimer)
-      window.clearTimeout(watchTimer)
-      duckAmbience(false)
       if (scene.environment === environment) scene.environment = null
       environment.dispose()
       scene.traverse((object) => {

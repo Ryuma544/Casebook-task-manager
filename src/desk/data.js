@@ -310,10 +310,28 @@ export const DEFAULT_PREFS = {
   // "not chosen here" state. The OS value is never stored as a choice, or
   // turning Windows off could not un-reduce the desk on the next launch.
   reduceMotionChoice: null,
-  // The room tone is part of Desk sounds, but it can be switched off on its own.
-  roomAmbience: true,
   // Background update checks and downloads; a manual check still works when off.
   autoUpdate: true
+}
+
+// Which one-off migrations have already run on this install. A migration that
+// rewrites records is recorded here when it finishes, so it can never run a
+// second time: an app update is still the same install, and the tasks and
+// calendar in it belong to the reader, not to the build that opens them.
+const MIGRATIONS_KEY = 'tasks-desk-migrations-v1'
+const DEMO_SEEDS_MIGRATION = 'clear-demo-seeds'
+const LEGACY_NOTES_MIGRATION = 'refresh-legacy-notes'
+
+function migrationsDone() {
+  const stored = read(MIGRATIONS_KEY, [])
+  return new Set(Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [])
+}
+
+function recordMigration(id) {
+  const done = migrationsDone()
+  if (done.has(id)) return
+  done.add(id)
+  write(MIGRATIONS_KEY, [...done])
 }
 
 // The desk opens empty. Samples left behind by the first build are cleared
@@ -335,10 +353,23 @@ export function loadDesk() {
   const storedNotes = read(KEY.notes, null)
   const storedEvents = read(KEY.events, null)
   const storedTimetable = read(KEY.timetable, null)
-  const cleaned = withoutDemoSeeds(
-    Array.isArray(storedTasks) ? storedTasks : [],
-    Array.isArray(storedEvents) ? storedEvents : []
-  )
+  // The samples are cleared once per install. Every later launch — including
+  // the first one after an app update — reads the desk back exactly as it was
+  // left, even if every line happens to carry a sample title.
+  const seedsCleared = migrationsDone().has(DEMO_SEEDS_MIGRATION)
+  const storedList = (value) => (Array.isArray(value) ? value : [])
+  const cleaned = seedsCleared
+    ? { tasks: storedList(storedTasks), events: storedList(storedEvents) }
+    : withoutDemoSeeds(storedList(storedTasks), storedList(storedEvents))
+  if (!seedsCleared) recordMigration(DEMO_SEEDS_MIGRATION)
+  // The wordings the first build put on the wall are refreshed under the same
+  // one-time rule, so a later launch never rewrites a note the reader has
+  // since made their own.
+  const notesRefreshed = migrationsDone().has(LEGACY_NOTES_MIGRATION)
+  const notes = Array.isArray(storedNotes)
+    ? (notesRefreshed ? storedNotes : refreshLegacyNotes(storedNotes))
+    : seedNotes()
+  if (!notesRefreshed) recordMigration(LEGACY_NOTES_MIGRATION)
   // On a desktop build that predates data.json, `bridgedTasks` is null and the
   // browser's desk is read here; the app's save effect writes it to the file
   // on the same mount, so the scheduler picks it up straight away.
@@ -349,11 +380,14 @@ export function loadDesk() {
     ...(storedPrefs && typeof storedPrefs === 'object' ? storedPrefs : {})
   }
   carryLegacyReduceMotion(prefs)
+  // The room's ambience switch is gone, so its stored value goes with it
+  // instead of riding along in every save from here on.
+  if (Object.prototype.hasOwnProperty.call(prefs, 'roomAmbience')) delete prefs.roomAmbience
   return {
     // An absent or empty array is a deliberate empty desk: the samples are
     // gone for good, and the demo seeds never come back.
     tasks,
-    notes: Array.isArray(storedNotes) ? refreshLegacyNotes(storedNotes) : seedNotes(),
+    notes,
     prefs,
     // Only a PDF the user filed themselves stays on the shelf.
     timetable: storedTimetable && storedTimetable.id !== 'sample' ? storedTimetable : blankTimetable(),
@@ -394,6 +428,10 @@ export function restoreDrawer(snapshot) {
   for (const key of Object.values(KEY)) {
     if (Object.prototype.hasOwnProperty.call(snapshot, key)) write(key, snapshot[key])
   }
+  // A copy the reader made is not the untouched first build, so no one-off
+  // rewrite may run over what has just been put back.
+  recordMigration(DEMO_SEEDS_MIGRATION)
+  recordMigration(LEGACY_NOTES_MIGRATION)
 }
 
 // The main process can finish, snooze or delete nothing on its own except

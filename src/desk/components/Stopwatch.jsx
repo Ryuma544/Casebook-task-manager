@@ -104,7 +104,9 @@ export default function Stopwatch() {
 
   const primary = showingTimer ? startOrPauseTimer : startOrPauseWatch
   const primaryLabel = showingTimer
-    ? (timerRunning ? 'Pause the timer' : 'Start the timer')
+    ? (timerDone
+        ? `Snooze ${SNOOZE_MINUTES} minutes`
+        : timerRunning ? 'Pause the timer' : 'Start the timer')
     : (stopwatchRunning ? 'Pause the stopwatch' : 'Start the stopwatch')
 
   const openPanel = (nextMode) => {

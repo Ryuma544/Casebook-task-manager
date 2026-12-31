@@ -76,10 +76,17 @@ export default function CalendarSheet({
   }, { scope: sheetRef, dependencies: [cursor.getMonth(), cursor.getFullYear(), events.length] })
 
   const moveMonth = (amount) => {
+    const next = new Date(cursor.getFullYear(), cursor.getMonth() + amount, 1)
     setSelectedEventId(null)
     setComposerOpen(false)
     setEditingId(null)
-    setCursor((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1))
+    // A day picked in the month being left is no longer on the sheet. Keeping
+    // it would pin a new event to a day the reader cannot see.
+    if (selectedDay && (new Date(selectedDay).getMonth() !== next.getMonth() ||
+      new Date(selectedDay).getFullYear() !== next.getFullYear())) {
+      onSelectDay?.(null)
+    }
+    setCursor(next)
   }
 
   const goToday = () => {
@@ -90,7 +97,15 @@ export default function CalendarSheet({
     onSelectDay?.(startOfDay(now))
   }
 
-  const entryDay = selectedDay || startOfDay(now)
+  // What the pencil writes on when no day has been picked: today if the sheet
+  // is showing this month, otherwise the first of the month on display. A new
+  // event is never filed onto a day in another month.
+  const entryDay = selectedDay || (() => {
+    const today = new Date(now)
+    return cursor.getFullYear() === today.getFullYear() && cursor.getMonth() === today.getMonth()
+      ? startOfDay(now)
+      : new Date(cursor.getFullYear(), cursor.getMonth(), 1).getTime()
+  })()
   const selectedEvent = selectedEventId ? events.find((event) => event.id === selectedEventId) || null : null
   const dayEvents = selectedDay
     ? events.filter((event) => startOfDay(event.date) === startOfDay(selectedDay))
@@ -101,8 +116,8 @@ export default function CalendarSheet({
     setEditingId(null)
     setDraft(blankDraft())
     setComposerOpen(true)
-    if (!selectedDay) onSelectDay?.(startOfDay(now))
-    if (startOfDay(entryDay) !== startOfDay(now)) setCursor(new Date(entryDay))
+    // The form names its day, so the day is selected with it.
+    onSelectDay?.(entryDay)
   }
 
   const closeComposer = () => {

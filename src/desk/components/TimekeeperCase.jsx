@@ -4,25 +4,20 @@ import { useReduceMotion } from './ReduceMotionContext.jsx'
 
 // The poses the case moves between. The resting one is the stylesheet's own
 // transform, so the element can simply sit there with no animation left on it.
-const FLAT = 'rotateX(76deg) rotateY(-5deg) translate3d(0, 10px, 0) scale(0.95)'
-const RESTING = 'rotateX(11deg) rotateY(-5deg)'
 const LAID_DOWN = 'rotateX(74deg) rotateY(-5deg) translate3d(0, 12px, 0) scale(0.96)'
 
-const OPEN_MS = 460
 const CLOSE_MS = 340
-const EASE_OUT = 'cubic-bezier(0.2, 0.9, 0.24, 1)'
 const EASE_IN = 'cubic-bezier(0.5, 0, 0.72, 0.42)'
 
 // The timekeeper stands on the desk as a brass instrument: the watch raises it
-// when it opens and it is laid back down when it is shut, so the arrival and
-// the departure are the two halves of one gesture. The motion is driven here
-// rather than by CSS keyframes because a case reopened mid-close has to pick
-// up from the pose it had reached instead of dropping flat and starting over.
+// when it opens and it is laid back down when it is shut. Opening is immediate,
+// so a click shows the case at once; the close is driven here rather than by CSS
+// keyframes because a case reopened mid-close has to pick up from the pose it
+// had reached instead of dropping flat and starting over.
 export default function TimekeeperCase({ open, onClose }) {
   const [mounted, setMounted] = useState(open)
   const [closing, setClosing] = useState(false)
   const isMounted = useRef(open)
-  const isClosing = useRef(false)
   const leaveTimer = useRef(0)
   const rootRef = useRef(null)
   const caseRef = useRef(null)
@@ -47,33 +42,15 @@ export default function TimekeeperCase({ open, onClose }) {
       isMounted.current = true
       setMounted(true)
       setClosing(false)
-      // The gate above guarantees the node on an open render, so the refs are
-      // set; there is no null case to swallow here any more.
-      const resuming = isClosing.current
-      isClosing.current = false
-      const rootFrom = getComputedStyle(root).opacity
-      const faceFrom = getComputedStyle(face).transform
-      const faceAlpha = getComputedStyle(face).opacity
+      // A close still in flight holds its end pose with fill: both, so it has
+      // to be called off or the case would open already laid down.
       root.getAnimations().forEach((animation) => animation.cancel())
       face.getAnimations().forEach((animation) => animation.cancel())
-      if (motionOff.current) return undefined
-      root.animate(
-        [{ opacity: resuming ? rootFrom : 0 }, { opacity: 1 }],
-        { duration: resuming ? 160 : 220, easing: EASE_OUT, fill: 'none' }
-      )
-      face.animate(
-        [
-          { transform: resuming ? faceFrom : FLAT, opacity: resuming ? Number(faceAlpha) : 0 },
-          { transform: RESTING, opacity: 1 }
-        ],
-        { duration: resuming ? 280 : OPEN_MS, easing: EASE_OUT, fill: 'none' }
-      )
       return undefined
     }
 
     if (!isMounted.current) return undefined
 
-    isClosing.current = true
     setClosing(true)
     // Hand focus back before the dialog is hidden, so nothing is left focused
     // inside an aria-hidden element.
@@ -96,7 +73,6 @@ export default function TimekeeperCase({ open, onClose }) {
     }
     leaveTimer.current = window.setTimeout(() => {
       isMounted.current = false
-      isClosing.current = false
       setClosing(false)
       setMounted(false)
     }, reduced ? 0 : CLOSE_MS + 20)
@@ -158,14 +134,13 @@ export default function TimekeeperCase({ open, onClose }) {
     }
   }, [open])
 
-  // The first raise renders the case in the same commit as the effect that
-  // animates it, so the effect has a node to animate. Waiting for `mounted`
-  // alone left the first raise with no root, and the effect never ran again.
-  if (!mounted && !open) return null
-
+  // The case stays in the page while it is put away, hidden, so its watch
+  // preview keeps its WebGL renderer and shaders warm: a click then only shows
+  // the case, with no shader link to wait for.
   return (
     <div
       className={'room-popover' + (closing ? ' is-closing' : '')}
+      hidden={!mounted}
       role="dialog"
       aria-modal="true"
       aria-label="Timekeeper"

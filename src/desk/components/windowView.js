@@ -573,9 +573,25 @@ export function buildWindowView({ hour, kind, season, daylight }) {
     group.add(sprite)
     return sprite
   }
+  // The moon is a moon, not a glow: the shared disc texture is soft enough
+  // to read as haze, so it gets a solid core with only a thin halo round it.
+  const moonTexture = canvasTexture(128, 128, (ctx, w, h) => {
+    const body = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2)
+    body.addColorStop(0, 'rgba(255,255,255,1)')
+    body.addColorStop(0.4, 'rgba(255,255,255,0.98)')
+    body.addColorStop(0.46, 'rgba(255,255,255,0.4)')
+    body.addColorStop(0.56, 'rgba(255,255,255,0.14)')
+    body.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = body
+    ctx.fillRect(0, 0, w, h)
+  })
   const sunDisc = disc(0xfff3d0, 0.7, -2.68, 2.5)
   const sun = disc(0xffd8a0, 1.9, -2.68, 2.5, { blending: THREE.AdditiveBlending })
-  const moon = disc(0xdce8fb, 1.15, -3.3, 2.55)
+  const moon = disc(0xe9f2ff, 1.0, -3.3, 2.55, { map: moonTexture })
+  // The moon draws after the cloud sprites rather than behind them: cloud is a
+  // veil over the sky, not a lid on the one thing it is hiding. Buildings are
+  // opaque and nearer, so the depth test still puts the skyline in front.
+  moon.renderOrder = 1
 
   // ---------------------------------------------------------------- clouds
   const cloudTexture = canvasTexture(256, 160, (ctx, w, h) => {

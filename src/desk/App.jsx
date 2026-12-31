@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
 import TopBar from './components/TopBar.jsx'
@@ -12,7 +12,7 @@ import DeskProps from './components/DeskProps.jsx'
 import TriFoldFolio from './components/TriFoldFolio.jsx'
 import DeskScene from './components/DeskScene.jsx'
 import { ReduceMotionProvider } from './components/ReduceMotionContext.jsx'
-import { click, lampSwitch, setAmbience, ambienceState } from './sound.js'
+import { click, lampSwitch, warmSound } from './sound.js'
 import { rollOverTask } from '../model.js'
 import { repeatFromChoice } from './repeat-choice.js'
 import TimekeeperCase from './components/TimekeeperCase.jsx'
@@ -365,9 +365,6 @@ export default function App() {
     watchRef.current?.(false)
     setRoomPanel(null)
   }
-  // The window starts visible; main and the Page Visibility API both report
-  // when it is minimised or hidden in the tray.
-  const [windowVisible, setWindowVisible] = useState(true)
   // The line a clicked reminder opened, and lines that fell due while closed.
   const [focusTask, setFocusTask] = useState(null)
   const [missed, setMissed] = useState([])
@@ -376,7 +373,22 @@ export default function App() {
     try { return localStorage.getItem('tasks-desk-theme') === 'off' ? 'off' : 'on' } catch (error) { return 'on' }
   })
   const deskRef = useRef(null)
+  const [menuHeight, setMenuHeight] = useState(0)
   const { weather } = useWeather(prefs.useLocation !== false)
+
+  // The room canvas runs the full window, under the menu. The scene frames
+  // itself for the strip below the bar, so the bar covers overscan instead of
+  // the top of the window, where the moon rides. Measured rather than assumed:
+  // the bar changes height with the window and wraps when it is narrow.
+  useLayoutEffect(() => {
+    const bar = deskRef.current?.querySelector('.top-bar')
+    if (!bar) return undefined
+    const measure = () => setMenuHeight(Math.round(bar.getBoundingClientRect().height))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => { saveTasks(tasks) }, [tasks])
   useEffect(() => { saveNotes(notes) }, [notes])
@@ -396,13 +408,6 @@ export default function App() {
     }, 800)
     return () => clearTimeout(timer)
   }, [tasks, notes, prefs, events, exams, scheduleEvents, timetable, view])
-
-  // The room's ambience follows the sky: rain on the glass, wind at the
-  // window and, now and then, far thunder. It stays silent when sounds are off
-  // and pauses whenever the window is minimised or hidden in the tray.
-  useEffect(() => {
-    setAmbience(weather.kind, prefs.sound && prefs.roomAmbience !== false && windowVisible)
-  }, [weather.kind, prefs.sound, prefs.roomAmbience, windowVisible])
 
   // Reduced motion is written on the root element so CSS can stop the rain and
   // any other drifting decoration, whether it came from Windows or the desk's
@@ -443,20 +448,18 @@ export default function App() {
     }
   }, [])
 
-  // Only the driver gets a read-only window onto the audio graph and the live
-  // preferences; a normal launch has no test hook, so this never exists.
+  // Only the driver gets a read-only window onto the live preferences; a
+  // normal launch has no test hook, so this never exists.
   useEffect(() => {
     if (typeof window.taskBridge?.testHook !== 'function') return undefined
-    window.__casebookDebug = { ambience: ambienceState, prefs: () => prefs }
+    window.__casebookDebug = { prefs: () => prefs }
     return () => { delete window.__casebookDebug }
   }, [prefs])
 
-  // The shell is the only visibility signal: it reports hide, minimise, show
-  // and restore (plus the state after load), so there is no Page Visibility
-  // event that can race those and rebuild the ambience while the window is up.
+  // The shell's actions: the Windows-wide quick-capture shortcut, and the
+  // section a tray menu asks for.
   useEffect(() => {
     const off = window.taskBridge?.onAction?.((payload) => {
-      if (payload?.type === 'window:visible') setWindowVisible(Boolean(payload.value))
       // The Windows-wide quick-capture shortcut lands on the task composer.
       if (payload?.type === 'quick-add') {
         setRoomPanel(null)
@@ -538,6 +541,9 @@ export default function App() {
 
   useEffect(() => {
     setTimekeeperSound(prefs.sound)
+    if (!prefs.sound) return undefined
+    const timer = setTimeout(warmSound, 1500)
+    return () => clearTimeout(timer)
   }, [prefs.sound])
 
   // The room's light reaches the case as well: it leans on the lamp and on
@@ -795,16 +801,29 @@ export default function App() {
   const toggleSubtask = (taskId, stepId) => {
     const task = tasks.find((item) => item.id === taskId)
     if (!task) return
-    const steps = task.subtasks || []
-    const next = steps.map((step) => (
-      step.id === stepId ? { ...step, done: !step.done, doneAt: step.done ? null : Date.now() } : step
-    ))
-    setTasks((items) => items.map((item) => (
-      item.id === taskId ? { ...item, subtasks: next } : item
-    )))
+    const steps = Array.isArray(task.subtasks) ? task.subtasks : []
+    const step = steps.find((entry) => entry.id === stepId)
+    if (!step) return
+    // Every step is ticked by this click: done here and not done in the copy
+    // this render is holding.
+    const finishes = !step.done && !task.done && steps.length > 0 &&
+      steps.every((entry) => entry.id === stepId || entry.done)
+    // The tick itself is applied to the state the updater is handed, not to
+    // this render's copy, so two quick ticks cannot overwrite each other.
+    setTasks((items) => items.map((item) => {
+      if (item.id !== taskId) return item
+      const current = Array.isArray(item.subtasks) ? item.subtasks : []
+      return {
+        ...item,
+        subtasks: current.map((entry) => (
+          entry.id === stepId
+            ? { ...entry, done: !entry.done, doneAt: entry.done ? null : Date.now() }
+            : entry
+        ))
+      }
+    }))
 
-    const changed = next.find((step) => step.id === stepId)
-    if (changed?.done && next.length && next.every((step) => step.done) && !task.done) {
+    if (finishes) {
       const confirmed = window.confirm(
         'Every step of “' + task.title + '” is done. Mark the main task complete as well?'
       )
@@ -1160,6 +1179,8 @@ export default function App() {
         timekeeperOpen={roomPanel === 'stopwatch'}
         sound={prefs.sound}
         reduceMotion={reduceMotion}
+        menuInset={menuHeight}
+        scheduleEvents={scheduleEvents}
       />
       <div className="ambient-window" aria-hidden="true">
         <span className="ambient-window__glow" />
@@ -1218,7 +1239,7 @@ export default function App() {
 
       {focusTask && (
         <ReminderAlert
-          task={tasks.find((task) => task.id === focusTask)}
+          task={tasks.find((task) => task.id === focusTask) || null}
           hour12={prefs.hour12}
           onDone={markDone}
           onSnooze={snoozeTask}
@@ -1275,7 +1296,7 @@ export default function App() {
 
       {view === 'room' && (
         <div className="room-hud">
-          <p className="room-hud__hint">Drag to look around · touch the lamp, the folio, the watch or the notes</p>
+          <p className="room-hud__hint">Drag or press ← → to look around · Home faces the desk · touch the lamp, the folio, the watch or the notes</p>
           <div className="room-hud__actions" role="group" aria-label="Desk objects">
             <button type="button" onClick={toggleLamp}>
               {lamp === 'on' ? 'Lamp off' : 'Lamp on'}
@@ -1293,12 +1314,10 @@ export default function App() {
         </div>
       )}
 
-      {view === 'room' && (
-        <TimekeeperCase
-          open={roomPanel === 'stopwatch'}
-          onClose={closeTimekeeper}
-        />
-      )}
+      <TimekeeperCase
+        open={roomPanel === 'stopwatch'}
+        onClose={closeTimekeeper}
+      />
 
     </div>
   )

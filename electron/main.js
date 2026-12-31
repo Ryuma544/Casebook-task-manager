@@ -102,7 +102,10 @@ function quarantineUnreadableData() {
   try {
     raw = fs.readFileSync(dataPath, 'utf8')
   } catch (error) {
-    return null
+    // No file yet is the one read failure that is safe to write over. A lock,
+    // a permission problem or a vanished drive is not: the bytes are still
+    // there, so no save may replace them with an empty desk.
+    return error?.code === 'ENOENT' ? null : false
   }
   try {
     JSON.parse(raw)
@@ -738,7 +741,6 @@ function diagnosticsText() {
   const flags = [
     'notifications=' + (settings.notifications !== false),
     'sound=' + (settings.sound !== false),
-    'roomAmbience=' + (settings.roomAmbience !== false),
     'useLocation=' + (settings.useLocation !== false),
     'reduceMotion=' + Boolean(settings.reduceMotion),
     'autoUpdate=' + (settings.autoUpdate !== false)
@@ -1154,6 +1156,13 @@ function registerIpc() {
           return globalShortcut.isRegistered('CommandOrControl+Alt+C')
         case 'quickCapture':
           send({ type: 'quick-add' })
+          return true
+        case 'quit':
+          // The tray's Quit, without the menu. A clean shutdown is what commits
+          // the renderer's drawer to the profile; a kill would leave the
+          // previous session's notes and calendar on disk.
+          isQuitting = true
+          app.quit()
           return true
         default:
           return null

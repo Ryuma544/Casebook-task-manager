@@ -67,6 +67,15 @@ export default function PocketWatchPreview({ angle = 0, running = false }) {
     camera.position.set(0, 2.05, 0.74)
     camera.lookAt(0, 0.02, -0.01)
 
+    // Link the watch's shaders now, while the case is still hidden, and draw
+    // one frame so the first look at it has nothing left to compile.
+    let disposed = false
+    const warmFrame = () => { if (!disposed) renderer.render(scene, camera) }
+    const warm = typeof renderer.compileAsync === 'function'
+      ? renderer.compileAsync(scene, camera).then(warmFrame)
+      : Promise.resolve(renderer.compile(scene, camera)).then(warmFrame)
+    warm.catch(() => {})
+
     const now = new Date()
     const seconds = now.getSeconds() + now.getMilliseconds() / 1000
     const minutes = now.getMinutes() + seconds / 60
@@ -85,6 +94,8 @@ export default function PocketWatchPreview({ angle = 0, running = false }) {
       raf = requestAnimationFrame(animate)
       const dt = Math.min((time - last) / 1000, 0.05)
       last = time
+      // Hidden case: the clock still moves, but there is nothing to draw.
+      if (!canvas.clientWidth) return
       const { angle, running } = stateRef.current
       const step = ((angle - sweep + 540) % 360) - 180
       sweep += step * Math.min(1, dt * 14)
@@ -98,6 +109,7 @@ export default function PocketWatchPreview({ angle = 0, running = false }) {
     raf = requestAnimationFrame(animate)
 
     return () => {
+      disposed = true
       cancelAnimationFrame(raf)
       observer?.disconnect()
       window.removeEventListener('resize', resize)

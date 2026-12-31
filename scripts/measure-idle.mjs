@@ -83,7 +83,7 @@ try {
   console.log('Renderer CPU: ' + cpuPercent.toFixed(1) + '% (script ' + scriptPercent.toFixed(1) + '%)')
   console.log('Layout time: ' + (after.layout - before.layout).toFixed(0) + 'ms')
   console.log('JS heap: ' + (after.heap / 1024 / 1024).toFixed(1) + ' MiB')
-  console.log('Processes: Electron main + renderer; audio only while ambience is on.')
+  console.log('Processes: Electron main + renderer; audio only while a sound plays.')
 } catch (error) {
   console.error('MEASURE ERROR', error?.message || error)
   process.exitCode = 1

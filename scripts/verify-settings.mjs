@@ -1,7 +1,6 @@
 // Settings switches, checked against what the app actually does:
 //   - location off: a reload makes no weather/geocoding/IP request at all,
 //   - reduced motion: the root flips and the rain is removed at once,
-//   - room ambience: the WebAudio graph starts and stops with the switch,
 //   - restore: a rolling backup is restored from Settings, confirmation and
 //     all, and the notes, calendar and timetable are checked on the desk.
 //
@@ -157,22 +156,6 @@ try {
   check('the rain is removed at once', (await evaluate('!!document.querySelector(".rain")')) === false)
   check('reduce-motion switch turns off', await clickSwitch('Reduce motion'))
   check('the rain returns', await waitFor('!!document.querySelector(".rain")'))
-
-  // --- room ambience -----------------------------------------------------
-  check('the room tone is running', (await evaluate(
-    'window.__casebookDebug?.ambience?.().running'
-  )) === true)
-  check('ambience switch turns off', await clickSwitch('Room ambience'))
-  check('the audio graph stops at once', await waitFor(
-    'window.__casebookDebug?.ambience?.().running === false', 5000
-  ))
-  check('the ambience preference is stored', await waitFor(
-    'JSON.parse(localStorage.getItem("tasks-desk-prefs-v2") || "{}").roomAmbience === false'
-  ))
-  check('ambience switch turns back on', await clickSwitch('Room ambience'))
-  check('the audio graph restarts', await waitFor(
-    'window.__casebookDebug?.ambience?.().running === true', 5000
-  ))
 
   // --- backups: the real Settings restore -------------------------------
   // The rolling copy has to hold the whole desk. Seed notes, a calendar entry,
